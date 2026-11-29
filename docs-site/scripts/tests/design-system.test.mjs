@@ -174,3 +174,31 @@ test('all sidebar disclosure groups start closed, including the current section'
     assert.ok(walk(sidebar).some(n => attr(n, 'aria-current') === 'page'), 'Current page remains marked');
   }
 });
+
+test('closed sidebar summaries identify the path to the current page', () => {
+  const modules = fs.readdirSync(path.join(root, 'src/content/docs/modules'))
+    .filter(file => file.endsWith('.md') && file !== 'index.md')
+    .map(file => `modules/${file.slice(0, -3)}/index.html`);
+  assert.ok(modules.length > 3, 'Check all authored module routes, not just a sample');
+  for (const page of ['agents/index.html', 'setup/local-build/index.html', ...modules]) {
+    const nodes = walk(parse(fs.readFileSync(path.join(root, 'dist', page), 'utf8')));
+    const sidebar = nodes.find(n => attr(n, 'id') === 'starlight__sidebar');
+    assert.ok(sidebar, page);
+    const groups = walk(sidebar).filter(n => n.tagName === 'details');
+    const links = walk(sidebar).filter(n => attr(n, 'aria-current') === 'page');
+    assert.equal(links.length, 1, `${page}: exactly one current page link in sidebar`);
+    assert.equal(attr(links[0], 'href'), `/openquant/${page.replace('index.html', '')}`, page);
+    let activeGroups = 0;
+    for (const group of groups) {
+      const summary = group.childNodes.find(n => n.tagName === 'summary');
+      const includesPage = walk(group).includes(links[0]);
+      assert.ok(summary, page);
+      assert.equal(attr(summary, 'data-current-section'), includesPage ? 'true' : undefined, page);
+      assert.equal(text(summary).includes('Current section'), includesPage, page);
+      assert.equal(attr(summary, 'aria-current'), undefined, 'Only the page link uses aria-current');
+      assert.equal(attr(group, 'open'), undefined, page);
+      activeGroups += Number(includesPage);
+    }
+    assert.ok(activeGroups >= (page.startsWith('modules/') ? 2 : 1), page);
+  }
+});

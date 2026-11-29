@@ -2,7 +2,7 @@
 title: Local Build Setup
 description: Build the Rust core, run its tests, and run the documentation quality gates.
 status: authored
-last_authored: '2026-11-27'
+last_authored: '2026-11-29'
 audience:
   - quant-dev
   - platform-engineering
@@ -103,7 +103,7 @@ npm run check:links
 ### Check prose without a native toolchain
 
 For a prose-only review without Cargo or a built extension, run this
-dependency-free subset from `docs-site/` in a checkout with Git history:
+dependency-free subset from `docs-site/` in a checkout with full Git history:
 
 ```bash
 node scripts/check-content-schema.mjs
@@ -135,18 +135,24 @@ viewport, about 320 CSS pixels. Use the built site under `/openquant/`, not a
 file URL. Capture the viewport, browser, theme and the result of each step:
 
 1. On mobile, open the navigation menu. All section disclosures should start
-   closed; a deep link must not expand its ancestors automatically.
+   closed; a deep link must not expand its ancestors automatically. Its outermost
+   group should still say **Current section**.
 2. With Tab, reach a section summary and check that its focus is visible.
    With Enter or Space, expand it, reach a child link, and follow that link.
 3. On the new page, reopen the mobile menu if needed. The disclosures should
-   start closed again. Expand the current section and confirm it marks the current
-   page. Try both themes and check that code or table scrolling does not force the
-   whole page to scroll sideways.
+   start closed again. Follow the **Current section** labels through nested groups
+   and confirm that only the current page link has the current-page mark. In both
+   themes, check that scrolling a code block or table does not scroll the whole
+   page sideways.
 
 The [rendered design tests](https://github.com/Open-Quant/openquant/blob/main/docs-site/scripts/tests/design-system.test.mjs)
-cover initial HTML state and the current-page mark. They do not exercise keyboard
-input, focus order or viewport interaction. A targeted browser pass is not a
-comprehensive accessibility audit.
+check the initial HTML state and the current-page mark for every authored module
+guide, plus the Agent Guide and this runbook. Generated module-level Python API
+pages are linked from the reference index rather than individually in the sidebar;
+they do not mark another URL as the current page. The tests do not exercise keyboard
+input, focus order or viewport interaction. If the browser does not launch, record
+that as a blocked interaction check, even if all static assertions pass. A targeted
+browser pass is not a comprehensive accessibility audit.
 
 ### Check the four Rust-only illustrations and ETF output
 
@@ -322,11 +328,23 @@ and then fail to start every example from the repository root. If the requested
 executable is missing or cannot import `openquant`, the gate does not fall back
 to another environment. Do not include command-line arguments in the value.
 When the variable is unset or empty, discovery tries the checkout's `.venv`
-interpreters, then `python3`. Read the `via ...` path in the opening summary. When a local
-native extension is present under `python/openquant/`, the checker prepends the
-checkout's Python source to `PYTHONPATH`; otherwise an installed package can satisfy
-the import. Confirm the actual package and extension paths before treating a pass
-as evidence for this checkout.
+interpreters, then `python3`. Read the `via ...` path in the opening summary.
+The checker automatically prepends the checkout's Python source only if it finds
+a regular extension file under `python/openquant/`. A symlink to a built extension
+does **not** trigger this detection: the selected interpreter can then import its
+older installed package, even though the checkout's extension is usable.
+
+Prefer a freshly built extension. When intentionally checking a checkout with a
+known-provenance linked extension, select both the interpreter and the source
+directory explicitly. From the repository root:
+
+```bash
+PYTHONPATH="$PWD/python" .venv/bin/python -c 'import openquant, openquant._core as core; print(openquant.__file__, core.__file__, sep="\n")'
+PYTHONPATH="$PWD/python" DOC_PYTHON="$PWD/.venv/bin/python" node docs-site/scripts/check-doc-python-examples.mjs
+```
+
+This checks which paths are imported, not whether the linked binary was built from
+this source. Retain its build provenance; do not treat a path or symlink as proof.
 
 | Report | Meaning and next check |
 | --- | --- |
@@ -376,6 +394,12 @@ page's last content change. AI-authored changes stop at `authored` with a curren
 the page is incomplete. The gate reads Git history and considers the mtime
 of working-tree edits. It compares the body when a change looks stale, so
 moving only frontmatter does not ordinarily require rereading unchanged prose.
+
+First run `git rev-parse --is-shallow-repository`. If it prints `true`, fetch
+the history from the expected upstream (for a normal clone,
+`git fetch --unshallow origin`) or use a full checkout. A shallow boundary can
+make unchanged older pages look newly authored. Do not bump unrelated dates
+based on that result; CI and Pages check out the full history for this gate.
 
 Run `npm run check:content-schema` from `docs-site/` on the **committed
 candidate** as well as the working copy. If an integration tool reconstructs
