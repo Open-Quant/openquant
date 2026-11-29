@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
-from .cross_validation import _label_spans
+from .cross_validation import _count, _label_spans, _unmasked_asarray
 
 _bt = _core.backtesting_engine
 
@@ -30,7 +30,7 @@ __all__ = ["cpcv_path_count", "run_cpcv", "assemble_cpcv_paths"]
 
 def cpcv_path_count(n_groups: int, test_groups: int) -> int:
     """φ[N, k] = k/N · C(N, k), the number of backtest paths CPCV produces (AFML §12.4)."""
-    return _bt.cpcv_path_count(int(n_groups), int(test_groups))
+    return _bt.cpcv_path_count(_count(n_groups, "n_groups"), _count(test_groups, "test_groups"))
 
 
 def run_cpcv(
@@ -68,16 +68,19 @@ def run_cpcv(
     identical in both modules, and your returns are.
     """
     s0, s1 = _label_spans(t0, t1)
-    returns = [np.asarray(r, dtype=np.float64).tolist() for r in split_returns]
+    returns = [
+        _unmasked_asarray(r, f"split_returns[{i}]").astype(np.float64, copy=False).tolist()
+        for i, r in enumerate(split_returns)
+    ]
     return _bt.run_cpcv(
         s0,
         s1,
         returns,
-        n_groups=int(n_groups),
-        test_groups=int(test_groups),
+        n_groups=_count(n_groups, "n_groups"),
+        test_groups=_count(test_groups, "test_groups"),
         pct_embargo=float(pct_embargo),
         mode_provenance=str(mode_provenance),
-        trials_count=int(trials_count),
+        trials_count=_count(trials_count, "trials_count"),
         safeguards={str(k): str(v) for k, v in dict(safeguards).items()},
     )
 
@@ -85,6 +88,8 @@ def run_cpcv(
 def _index_array(values: Any, name: str, ndim: int) -> np.ndarray:
     """Validate indices before narrowing; float/bool coercion can change identity."""
     limit = np.iinfo(np.intp).max
+    if np.ma.isMaskedArray(values):
+        values = _unmasked_asarray(values, name)
     if isinstance(values, np.ndarray) and values.dtype.kind in "iu":
         if values.ndim != ndim:
             raise ValueError(f"{name} must have {ndim} dimensions")
@@ -144,7 +149,7 @@ def assemble_cpcv_paths(
             raise ValueError(f"split {i} must test distinct, nonempty fold IDs")
     values = []
     for s, test in enumerate(tests):
-        v = np.asarray(split_values[s], dtype=np.float64)
+        v = _unmasked_asarray(split_values[s], f"split_values[{s}]").astype(np.float64, copy=False)
         if v.shape != test.shape:
             raise ValueError(
                 f"split_values[{s}] has {v.size} values but split {s} tests {test.size} samples"
