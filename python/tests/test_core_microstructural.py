@@ -233,3 +233,16 @@ def test_bvc_preserves_missing_nonfinite_and_window_behavior():
     # Finite changes with an overflowing variance still have sigma=+inf and z=0.
     actual = microstructural.get_bvc_buy_volume([1e200, 2e200, 1e200, 2e200], [100.0] * 4, 2)
     assert actual[2:] == [50.0, 50.0]
+
+
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [(math.ldexp(1.0, -512), math.ldexp(1.5, 511)), (math.ldexp(1.0, -600), math.ldexp(1.0, 600))],
+)
+def test_extreme_constant_ohlc_range_is_all_spread(low, high):
+    spread = microstructural.get_corwin_schultz_estimator([high] * 3, [low] * 3, 2)
+    vol = microstructural.get_bekker_parkinson_vol([high] * 3, [low] * 3, 2)
+    assert all(math.isnan(value) for value in spread[:2])
+    assert all(math.isnan(value) for value in vol[:2])
+    assert spread[2] == 2 * ((high - low) / (high + low))
+    assert vol[2] == pytest.approx(0.0, abs=1e-12)

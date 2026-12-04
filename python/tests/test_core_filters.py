@@ -110,3 +110,18 @@ def test_threshold_is_validated(threshold, error, match):
         filters.cusum_filter_indices(CLOSE, threshold)
     with pytest.raises(error, match=match):
         filters.cusum_filter_timestamps(CLOSE, STAMPS, threshold)
+
+
+def test_cusum_keeps_finite_log_and_near_equal_prices():
+    lo, hi = math.ldexp(1.0, -600), math.ldexp(1.0, 600)
+    log_range = 1200 * math.log(2)
+    close = [lo, hi, lo]
+    assert filters.cusum_filter_indices(close, log_range + 0.1) == []
+    assert filters.cusum_filter_indices(close, [math.nan, log_range - 0.1, log_range - 0.1]) == [
+        1,
+        2,
+    ]
+
+    # Subtracting the rounded logs loses this ordinary one-ULP move at a large scale.
+    near = math.nextafter(hi, math.inf)
+    assert filters.cusum_filter_indices([hi, near], math.ulp(1.0) / 2) == [1]

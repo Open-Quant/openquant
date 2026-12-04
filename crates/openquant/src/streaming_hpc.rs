@@ -476,7 +476,7 @@ impl VpinState {
 /// `HHI = sum_v (volume_v / total_volume)^2`.
 ///
 /// It is `1/K` when `K` venues share the volume evenly and 1 when one venue has all of it.
-/// Each update is `O(venues)`.
+/// Each update is normally `O(venues)`; exceptional volume arithmetic can rescan the window.
 ///
 /// ```
 /// use openquant::streaming_hpc::{HhiConfig, HhiState};
@@ -548,7 +548,19 @@ impl HhiState {
                 self.venues.remove(&expired);
             } else {
                 entry.0 -= 1;
+                let previous_sum = entry.1;
                 entry.1 -= expired_volume;
+                // A nearly complete subtraction exposes the rounding errors
+                // in the accumulated sum. Rebuild only this venue from the
+                // surviving events; this also clears stale infinity.
+                if !entry.1.is_finite() || entry.1 <= previous_sum * 1e-4 {
+                    entry.1 = self
+                        .window
+                        .iter()
+                        .filter(|&&(venue, _)| venue == expired)
+                        .map(|&(_, volume)| volume)
+                        .sum();
+                }
             }
         }
         Ok(self.current())
@@ -562,10 +574,20 @@ impl HhiState {
             return None;
         }
         let total: f64 = self.venues.values().map(|&(_, v)| v).sum();
-        if total <= 0.0 {
-            return None;
+        if total.is_finite() && total > 0.0 {
+            return Some(self.venues.values().map(|&(_, v)| (v / total).powi(2)).sum());
         }
-        Some(self.venues.values().map(|&(_, v)| (v / total) * (v / total)).sum())
+
+        // The HHI is scale invariant. Reconstruct scaled aggregates from
+        // individual finite volumes, because a venue's running sum may
+        // already have overflowed and cannot be scaled back into range.
+        let scale = self.window.iter().map(|&(_, volume)| volume).fold(0.0, f64::max);
+        let mut scaled = BTreeMap::<usize, f64>::new();
+        for &(venue, volume) in &self.window {
+            *scaled.entry(venue).or_default() += volume / scale;
+        }
+        let total: f64 = scaled.values().sum();
+        Some(scaled.values().map(|&volume| (volume / total).powi(2)).sum())
     }
 
     /// Number of events in the window, at most `lookback_events`.

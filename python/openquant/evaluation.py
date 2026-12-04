@@ -45,6 +45,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
+from .cross_validation import _count
 
 _bs = _core.backtest_stats
 _sr = _core.strategy_risk
@@ -188,7 +189,10 @@ def probabilistic_sharpe_ratio(returns: Iterable[float], benchmark_sr: float = 0
     path is slower and can differ from passing rounded moments to the native API.
     """
     r = _as_returns(returns)
-    m = _return_moments(r)
+    return _psr_from_moments(r, _return_moments(r), benchmark_sr)
+
+
+def _psr_from_moments(r: list[float], m: ReturnMoments, benchmark_sr: float) -> float:
     benchmark_sr = _finite(benchmark_sr, "benchmark_sr")
     if _needs_precise_sharpe_variance(m):
         with localcontext(Context(prec=80)):
@@ -228,15 +232,22 @@ def deflated_sharpe_ratio(
     standard deviation of their Sharpe ratios. `TrialRegistry.deflated_sharpe_ratio`
     takes both from a registry.
     """
+    return probabilistic_sharpe_ratio(
+        returns, _trial_benchmark(trial_sharpes, n_trials, sharpe_std)
+    )
+
+
+def _trial_benchmark(
+    trial_sharpes: Sequence[float] | None, n_trials: int | None, sharpe_std: float | None
+) -> float:
     if trial_sharpes is not None:
         if n_trials is not None or sharpe_std is not None:
             raise ValueError("pass trial_sharpes or (n_trials, sharpe_std), not both")
         sharpes = _as_trial_sharpes(trial_sharpes)
-        n_trials, sharpe_std = len(sharpes), _population_std(sharpes)
-    elif n_trials is None or sharpe_std is None:
+        return expected_max_sharpe(len(sharpes), _population_std(sharpes))
+    if n_trials is None or sharpe_std is None:
         raise ValueError("pass trial_sharpes, or both n_trials and sharpe_std")
-    sr0 = expected_max_sharpe(n_trials, sharpe_std)
-    return probabilistic_sharpe_ratio(returns, sr0)
+    return expected_max_sharpe(n_trials, sharpe_std)
 
 
 def minimum_track_record_length(
@@ -316,15 +327,11 @@ def efficiency_stats(
         information_ratio = _return_moments(excess).sharpe * math.sqrt(ppy)
     except _ConstantReturns:
         information_ratio = math.nan
-    psr = probabilistic_sharpe_ratio(r, benchmark_sr)
+    psr = _psr_from_moments(r, m, benchmark_sr)
     dsr = sr0 = None
     if trial_sharpes is not None or n_trials is not None or sharpe_std is not None:
-        dsr = deflated_sharpe_ratio(r, trial_sharpes, n_trials=n_trials, sharpe_std=sharpe_std)
-        if trial_sharpes is not None:
-            sharpes = _as_trial_sharpes(trial_sharpes)
-            sr0 = expected_max_sharpe(len(sharpes), _population_std(sharpes))
-        else:
-            sr0 = expected_max_sharpe(n_trials, sharpe_std)  # type: ignore[arg-type]
+        sr0 = _trial_benchmark(trial_sharpes, n_trials, sharpe_std)
+        dsr = _psr_from_moments(r, m, sr0)
     return {
         "n_obs": m.n_obs,
         "mean": m.mean,
@@ -501,11 +508,17 @@ _LOG_LOSS_EPS = 1e-15
 
 
 def _log_loss(labels: Sequence[int], preds: Sequence[float]) -> float:
-    total = math.fsum(
-        -math.log(min(max(p if y == 1 else 1.0 - p, _LOG_LOSS_EPS), 1.0 - _LOG_LOSS_EPS))
-        for y, p in zip(labels, preds)
-    )
-    return total / len(labels)
+    def row_loss(y: int, p: float) -> float:
+        # When the prediction is confidently correct, use the wrong-class
+        # probability directly; forming 1 - p near p = 0 loses precision.
+        if y == 0 and p <= 0.5:
+            return -math.log1p(-max(p, _LOG_LOSS_EPS))
+        if y == 1 and p >= 0.5:
+            return -math.log1p(-max(1.0 - p, _LOG_LOSS_EPS))
+        correct = p if y == 1 else 1.0 - p
+        return -math.log(max(correct, _LOG_LOSS_EPS))
+
+    return math.fsum(row_loss(y, p) for y, p in zip(labels, preds)) / len(labels)
 
 
 def _meta_probability(value: Any, name: str, *, strictly_positive: bool = False) -> float:
@@ -587,8 +600,8 @@ def strategy_failure_probability(
             years_elapsed=float(years_elapsed),
             target_sharpe=float(target_sharpe),
             investor_horizon_years=float(investor_horizon_years),
-            bootstrap_iterations=int(bootstrap_iterations),
-            seed=int(seed),
+            bootstrap_iterations=_count(bootstrap_iterations, "bootstrap_iterations"),
+            seed=_count(seed, "seed"),
             kde_bandwidth=None if kde_bandwidth is None else float(kde_bandwidth),
         )
     )

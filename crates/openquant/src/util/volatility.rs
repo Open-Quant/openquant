@@ -34,6 +34,7 @@
 //! ```
 
 use super::input_error::same_length;
+use super::log_price::log_price_ratio;
 use super::InputError;
 use chrono::{Duration, NaiveDateTime};
 
@@ -173,7 +174,7 @@ pub fn get_parkinson_vol(high: &[f64], low: &[f64], window: usize) -> Result<Vec
         .iter()
         .zip(low.iter())
         .map(|(&h, &l)| {
-            let ret = (h / l).ln();
+            let ret = log_price_ratio(h, l);
             (ret * ret) / (4.0 * 2.0f64.ln())
         })
         .collect();
@@ -223,8 +224,8 @@ pub fn get_garman_class_vol(
         .zip(low.iter())
         .zip(close.iter())
         .map(|(((&o, &h), &l), &c_px)| {
-            let hl = (h / l).ln();
-            let co = (c_px / o).ln();
+            let hl = log_price_ratio(h, l);
+            let co = log_price_ratio(c_px, o);
             0.5 * hl * hl - c * co * co
         })
         .collect();
@@ -278,13 +279,14 @@ pub fn get_yang_zhang_vol(
     // o_i = ln(O_i / C_{i-1}) needs the previous close, so it starts at bar 1.
     let mut overnight = vec![f64::NAN; n];
     for i in 1..n {
-        overnight[i] = (open[i] / close[i - 1]).ln();
+        overnight[i] = log_price_ratio(open[i], close[i - 1]);
     }
-    let open_close: Vec<f64> = open.iter().zip(close).map(|(&o, &c)| (c / o).ln()).collect();
+    let open_close: Vec<f64> =
+        open.iter().zip(close).map(|(&o, &c)| log_price_ratio(c, o)).collect();
     let rogers_satchell: Vec<f64> = (0..n)
         .map(|i| {
-            (high[i] / close[i]).ln() * (high[i] / open[i]).ln()
-                + (low[i] / close[i]).ln() * (low[i] / open[i]).ln()
+            log_price_ratio(high[i], close[i]) * log_price_ratio(high[i], open[i])
+                + log_price_ratio(low[i], close[i]) * log_price_ratio(low[i], open[i])
         })
         .collect();
 

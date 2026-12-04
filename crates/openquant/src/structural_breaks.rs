@@ -124,7 +124,8 @@ pub fn get_chow_type_stat(
     _min_length: usize,
 ) -> StructuralBreakResult<Vec<f64>> {
     let series_len = _log_prices.len();
-    if series_len < _min_length * 2 {
+    // Test the window without multiplying an unchecked user-supplied length.
+    if _min_length > series_len / 2 {
         return Ok(Vec::new());
     }
 
