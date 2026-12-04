@@ -81,6 +81,63 @@ def test_noncontiguous_and_uncovered_receipts_are_unknown():
     assert decision(known_at=56).status == "unknown_receipts"
 
 
+def test_stale_observer_pin_cannot_increase_lot_capacity():
+    from experiments.receipt_funded_lot_lab import assess_window
+
+    snap = checkpoint()
+    inputs = dict(effective_at=20, settled_through=20, quote=QUOTE)
+    assert decision(snap, known_at=22).bought == 1
+    assert assess_window(snap, start=22, through=24, **inputs).guaranteed == 1
+
+    earlier_second = replace(snap.observations[1], first_seen=21)
+    stale = replace(
+        snap, observations=(snap.observations[0], earlier_second, *snap.observations[2:])
+    )
+    assert qualify(stale.tape, stale.observations, stale.pin) is None
+    result = decision(stale, known_at=22)
+    assert result.status == "unknown_receipts"
+    assert result.bought is None
+    window = assess_window(stale, start=22, through=24, **inputs)
+    assert window.status == "unknown_receipts"
+    assert window.guaranteed is None
+
+
+@pytest.mark.parametrize("observations", [None, (), (object(),)])
+def test_malformed_observation_delivery_is_unknown(observations):
+    from experiments.receipt_funded_lot_lab import assess_window
+
+    snap = replace(checkpoint(), observations=observations)
+    assert decision(snap).status == "unknown_receipts"
+    assert (
+        assess_window(
+            snap, start=22, through=24, effective_at=20, settled_through=20, quote=QUOTE
+        ).status
+        == "unknown_receipts"
+    )
+
+
+@pytest.mark.parametrize("change", ["events", "deltas"])
+def test_tape_payload_and_derived_balances_must_match_the_revision_pin(change):
+    from experiments.receipt_funded_lot_lab import assess_window
+
+    snap = checkpoint()
+    tape = snap.tape
+    if change == "events":
+        updated = replace(FIRST, execution=replace(FIRST.execution, price=Q(100)))
+        tape = replace(tape, events=(updated, *tape.events[1:]))
+    else:
+        at, (shares, _, fees) = tape._deltas[0]
+        tape = replace(tape, _deltas=((at, (shares, Q(200), fees)), *tape._deltas[1:]))
+    stale = replace(snap, tape=tape)
+    assert decision(stale, known_at=22).status == "unknown_receipts"
+    assert (
+        assess_window(
+            stale, start=22, through=24, effective_at=20, settled_through=20, quote=QUOTE
+        ).status
+        == "unknown_receipts"
+    )
+
+
 def test_dont_net_an_unrelated_buy_against_sale_evidence():
     buy = replace(FIRST, execution=replace(FIRST.execution, shares=Q(1)))
     assert decision(checkpoint((buy,), (20,))).status == "unknown_receipts"
@@ -171,6 +228,25 @@ def test_window_matches_per_tick_oracle():
             )
             checked += 1
     assert checked == 561
+
+
+def test_window_qualifies_receipts_once_for_multiple_segments(monkeypatch):
+    from experiments import receipt_funded_lot_lab as lab
+
+    snap = checkpoint(retry=True)
+    checked = 0
+
+    def counted(*args):
+        nonlocal checked
+        checked += 1
+        return qualify(*args)
+
+    monkeypatch.setattr(lab, "qualify", counted)
+    result = lab.assess_window(
+        snap, start=25, through=45, effective_at=20, settled_through=20, quote=QUOTE
+    )
+    assert (result.guaranteed, result.possible, result.evaluated_segments) == (0, 2, 3)
+    assert checked == 1
 
 
 def test_reserve_shortfall_anywhere_is_not_a_robust_plan():

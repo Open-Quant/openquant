@@ -1,11 +1,11 @@
 """Exact, offline admission of a toy buy leg from qualified synthetic sale receipts."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction as Q
 from typing import Literal
 
-from experiments.receipt_availability import Checkpoint
-from experiments.receipt_revision_log import Correct, Fill
+from experiments.receipt_availability import Checkpoint, qualify
+from experiments.receipt_revision_log import Correct, Fill, replay
 
 Status = Literal["bounded", "unknown_receipts", "unknown_quote", "reserve_shortfall"]
 _TARGET_BUY = 3
@@ -50,6 +50,33 @@ class Decision:
     cash_after_floor: Q | None = None
 
 
+def _qualified(snap: Checkpoint) -> bool:
+    """Recheck the supplied observations and the tape's cached replay before use."""
+    try:
+        if qualify(snap.tape, snap.observations, snap.pin) != snap:
+            return False
+        tape = snap.tape
+        rebuilt = replay(tape.pin.scope, tape.events, tape.pin)
+        # The frozen events exclude retry deliveries; their count is diagnostic.
+        return rebuilt is not None and replace(rebuilt, redeliveries=tape.redeliveries) == tape
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _validate_terms(
+    effective_at: int, settled_through: int | None, cash: Q, reserve: Q, buy_lot: int
+) -> None:
+    _tick(effective_at)
+    if settled_through is not None:
+        _tick(settled_through)
+        if settled_through > effective_at:
+            raise ValueError("eligibility cannot extend beyond the effective cutoff")
+    _amount(cash)
+    _amount(reserve)
+    if type(buy_lot) is not int or buy_lot < 1:
+        raise ValueError("buy lot must be a positive integer")
+
+
 def assess(
     snap: Checkpoint,
     *,
@@ -69,20 +96,30 @@ def assess(
     the observer cutoff. None explicitly withholds all sale credit.
     """
     _tick(known_at)
-    _tick(effective_at)
-    if settled_through is not None:
-        _tick(settled_through)
-        if settled_through > effective_at:
-            raise ValueError("eligibility cannot extend beyond the effective cutoff")
-    _amount(cash)
-    _amount(reserve)
-    if type(buy_lot) is not int or buy_lot < 1:
-        raise ValueError("buy lot must be a positive integer")
+    _validate_terms(effective_at, settled_through, cash, reserve, buy_lot)
+    if not _qualified(snap):
+        return Decision("unknown_receipts")
     try:
         known = snap.require_cut_prefix(known_at, known_at)
     except ValueError:
         # No zero-cash substitution: the account evidence is not qualified.
         return Decision("unknown_receipts")
+    return _assess_prefix(
+        snap, known, known_at, effective_at, settled_through, quote, cash, reserve, buy_lot
+    )
+
+
+def _assess_prefix(
+    snap: Checkpoint,
+    known: int,
+    known_at: int,
+    effective_at: int,
+    settled_through: int | None,
+    quote: BuyBound | None,
+    cash: Q,
+    reserve: Q,
+    buy_lot: int,
+) -> Decision:
     if snap.tape.pin.scope.manifest.request_id != _SALE_ORDER or any(
         isinstance(event, (Fill, Correct))
         and (event.execution.order != _SALE_ORDER or event.execution.shares >= 0)
@@ -143,6 +180,8 @@ def assess_window(
     _tick(through)
     if start > through:
         raise ValueError("reversed decision window")
+    if not _qualified(snap):
+        return WindowDecision("unknown_receipts")
     try:
         segments = snap.cut_segments(start, through)
     except ValueError:
@@ -152,17 +191,20 @@ def assess_window(
     if quote is not None and quote.through < through:
         # Do not allow the valid half of a quote's lifetime to bound the whole window.
         quote = None
+    _validate_terms(effective_at, settled_through, cash, reserve, buy_lot)
     capacities: list[tuple[int, int]] = []
     for segment in segments:
-        point = assess(
+        assert segment.prefix is not None
+        point = _assess_prefix(
             snap,
-            known_at=segment.start,
-            effective_at=effective_at,
-            settled_through=settled_through,
-            quote=quote,
-            cash=cash,
-            reserve=reserve,
-            buy_lot=buy_lot,
+            segment.prefix,
+            segment.start,
+            effective_at,
+            settled_through,
+            quote,
+            cash,
+            reserve,
+            buy_lot,
         )
         if point.status != "bounded":
             return WindowDecision(point.status)
