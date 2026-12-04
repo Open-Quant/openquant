@@ -76,6 +76,7 @@
 //! ```
 
 use crate::util::input_error::same_length;
+use crate::util::log_price::log_price_ratio;
 use crate::util::stats::{self, quantile_sorted, QuantileMethod};
 use crate::util::InputError;
 use chrono::NaiveDateTime;
@@ -249,7 +250,7 @@ fn _get_beta(high: &[f64], low: &[f64], window: usize) -> Vec<f64> {
         if low[i] == 0.0 {
             continue;
         }
-        ret_sq[i] = (high[i] / low[i]).ln().powi(2);
+        ret_sq[i] = log_price_ratio(high[i], low[i]).powi(2);
     }
     // rolling sum over 2
     let mut two_sum = vec![f64::NAN; ret_sq.len()];
@@ -285,15 +286,13 @@ fn _get_gamma(high: &[f64], low: &[f64]) -> Vec<f64> {
     high_max
         .iter()
         .zip(low_min.iter())
-        .map(
-            |(h, l)| {
-                if h.is_nan() || l.is_nan() || *l == 0.0 {
-                    f64::NAN
-                } else {
-                    (h / l).ln().powi(2)
-                }
-            },
-        )
+        .map(|(h, l)| {
+            if h.is_nan() || l.is_nan() || *l == 0.0 {
+                f64::NAN
+            } else {
+                log_price_ratio(*h, *l).powi(2)
+            }
+        })
         .collect()
 }
 
@@ -359,7 +358,12 @@ pub fn get_corwin_schultz_estimator(
                 f64::NAN
             } else {
                 let ea = a.exp();
-                2.0 * (ea - 1.0) / (1.0 + ea)
+                if a.is_finite() && ea > f64::MAX / 2.0 {
+                    // The spread is bounded even if exp(a) or twice exp(a) overflows.
+                    2.0 * (a / 2.0).tanh()
+                } else {
+                    2.0 * (ea - 1.0) / (1.0 + ea)
+                }
             }
         })
         .collect())
@@ -476,23 +480,6 @@ pub fn get_bar_based_kyle_lambda(
     Ok(out)
 }
 
-// Preserve ordinary quotient rounding and invalid-input behavior. Only recover
-// positive finite price ratios that overflow or lose precision in the subnormal
-// range (including rounding to zero) before taking the log.
-fn price_log_ratio(current: f64, previous: f64) -> f64 {
-    let ratio = current / previous;
-    if (ratio < f64::MIN_POSITIVE || ratio.is_infinite())
-        && current > 0.0
-        && current.is_finite()
-        && previous > 0.0
-        && previous.is_finite()
-    {
-        current.ln() - previous.ln()
-    } else {
-        ratio.ln()
-    }
-}
-
 /// Bar-based Amihud's lambda: the rolling mean over `window` bars of `|r_t| / DV_t`, with
 /// `r_t` the close-to-close log return and `DV_t` the bar's dollar volume (AFML §19.4.2).
 ///
@@ -525,7 +512,7 @@ pub fn get_bar_based_amihud_lambda(
         if close[i - 1] == 0.0 {
             continue;
         }
-        ret_abs[i] = price_log_ratio(close[i], close[i - 1]).abs();
+        ret_abs[i] = log_price_ratio(close[i], close[i - 1]).abs();
     }
     let mut out = vec![f64::NAN; close.len()];
     for i in 0..close.len() {
@@ -583,7 +570,7 @@ pub fn get_bar_based_hasbrouck_lambda(
         if close[i - 1] == 0.0 {
             continue;
         }
-        log_ret[i] = price_log_ratio(close[i], close[i - 1]);
+        log_ret[i] = log_price_ratio(close[i], close[i - 1]);
     }
     let mut sign = vec![f64::NAN; log_ret.len()];
     for i in 0..log_ret.len() {
@@ -1486,7 +1473,7 @@ impl MicrostructuralFeaturesGenerator {
 
     fn get_log_ret(&self, price: f64) -> f64 {
         if let Some(prev) = self.prev_price {
-            price_log_ratio(price, prev)
+            log_price_ratio(price, prev)
         } else {
             0.0
         }

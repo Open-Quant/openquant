@@ -414,3 +414,14 @@ def test_parameter_validation():
         ev.meta_label_metrics([], [])
     with pytest.raises(ValueError, match="threshold"):
         ev.meta_label_metrics([1, 0], [0.5, 0.5], threshold=0.0)
+
+
+@pytest.mark.parametrize(
+    ("name", "bad"),
+    [("bootstrap_iterations", 30.9), ("bootstrap_iterations", "30"), ("seed", 7.9), ("seed", True)],
+)
+def test_strategy_failure_probability_rejects_lossy_rng_controls(name, bad):
+    bets = [0.01] * 7 + [-0.02] * 3
+    controls = {"bootstrap_iterations": 30, "seed": 7, name: bad}
+    with pytest.raises(ValueError, match=f"{name} must be an integer"):
+        ev.strategy_failure_probability(bets, 1.0, 1.0, 2.0, **controls)

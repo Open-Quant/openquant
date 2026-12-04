@@ -537,3 +537,18 @@ fn entropy_replays_are_bitwise_reproducible() {
         assert_eq!(get_plug_in_entropy(&message, 2).unwrap().to_bits(), plugin);
     }
 }
+
+#[test]
+fn constant_extreme_bar_range_remains_all_spread() {
+    for (low, high) in
+        [(2.0_f64.powi(-512), 1.5 * 2.0_f64.powi(511)), (2.0_f64.powi(-600), 2.0_f64.powi(600))]
+    {
+        let spread = get_corwin_schultz_estimator(&[high; 3], &[low; 3], 2).unwrap();
+        let vol = get_bekker_parkinson_vol(&[high; 3], &[low; 3], 2).unwrap();
+        assert!(spread[..2].iter().all(|v| v.is_nan()));
+        assert!(vol[..2].iter().all(|v| v.is_nan()));
+        // For constant H,L, the analytical spread is 2(H-L)/(H+L).
+        assert_eq!(spread[2], 2.0 * ((high - low) / (high + low)));
+        assert!(vol[2].abs() < 1e-12, "expected zero, got {}", vol[2]);
+    }
+}

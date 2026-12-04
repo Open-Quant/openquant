@@ -135,3 +135,12 @@ def test_structural_breaks_reject_invalid_inputs():
         structural_breaks.get_sadf(log_prices, "rubbish_string", True, 20, 5)
     with pytest.raises(ValueError, match="too short"):
         structural_breaks.get_sadf([1.0, 2.0, 3.0], "linear", True, 20, 5)
+
+
+def test_chow_oversized_window_keeps_empty_result_contract():
+    import sys
+
+    series = [4.0, 4.01, 4.02, 4.05]
+    for min_length in (2, 3, sys.maxsize + 1, 2 * sys.maxsize + 1):
+        assert len(structural_breaks.get_chow_type_stat(series, min_length)) == 0
+    assert len(structural_breaks.get_chow_type_stat(series, 1)) == 2

@@ -179,3 +179,11 @@ def test_vpin_rejects_overflowing_volume_and_handles_huge_volume():
     report = streaming_hpc.run_streaming_pipeline([(0, 100.0, 4e17, 6e17, 0)], **cfg)
     assert report["snapshots"][-1][VPIN] == pytest.approx(0.2, abs=1e-12)
     assert report["snapshots"][-1][VPIN_CDF] == 0.5
+
+
+def test_hhi_recovers_small_live_volume_after_dominant_expiration():
+    report = streaming_hpc.run_streaming_pipeline(
+        [(0, 100.0, 1e300, 0.0, 0), (1, 100.0, 1.0, 0.0, 0), (2, 100.0, 3.0, 0.0, 1)],
+        **{**PIPELINE_CFG, "bucket_volume": 1e301, "lookback_events": 2},
+    )
+    assert report["snapshots"][-1][HHI] == 0.625

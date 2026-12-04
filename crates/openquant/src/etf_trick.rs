@@ -17,6 +17,7 @@
 //! - `costs` holds carry or dividends in price units with the sign of a credit: it is
 //!   **added** to the price change. Transaction costs are not modelled, so `K_t` is gross.
 //! - A rebalance is detected by exact equality of consecutive allocation rows.
+//!   An all-zero target holds no instruments and earns no instrument PnL with finite inputs.
 //!
 //! This module is Rust-only; there is no Python binding.
 //!
@@ -53,7 +54,7 @@
 //! # }
 //! ```
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use chrono::NaiveDate;
@@ -103,7 +104,7 @@ pub enum EtfTrickError {
     /// The tables do not share the same row index.
     #[error("DataFrames indices are different")]
     IndexMismatch,
-    /// The tables have different numbers of columns.
+    /// A table has inconsistent column counts or duplicate instrument labels.
     #[error("DataFrames columns are different")]
     ColumnMismatch,
     /// Internal: holdings were not initialised before use. No longer returned; kept so that
@@ -236,8 +237,9 @@ impl EtfTrick {
     /// # Errors
     ///
     /// - [`EtfTrickError::IndexMismatch`] if a table's index or row count differs from
-    ///   `open`'s.
-    /// - [`EtfTrickError::ColumnMismatch`] if a table's column count differs from `open`'s.
+    ///   `open`'s, or its value row count differs from its own index length.
+    /// - [`EtfTrickError::ColumnMismatch`] if a table's column count differs from `open`'s,
+    ///   a row has a different width from its table's column count, or labels are duplicated.
     pub fn from_tables(
         open: Table,
         close: Table,
@@ -298,7 +300,7 @@ impl EtfTrick {
     /// - [`EtfTrickError::BatchTooSmall`] if the source is CSV and `batch_size < 3`.
     /// - Any [`Table::from_csv`] error for a CSV source.
     /// - [`EtfTrickError::IndexMismatch`] or [`EtfTrickError::ColumnMismatch`] if the tables
-    ///   disagree in shape.
+    ///   disagree in shape or have duplicate instrument labels.
     /// - [`EtfTrickError::MissingColumn`] if a table lacks an instrument named in `alloc`.
     pub fn get_etf_series(&self, batch_size: usize) -> Result<Vec<(String, f64)>, EtfTrickError> {
         match &self.source {
@@ -358,6 +360,17 @@ fn validate_shapes(
     costs: &Table,
     rates: Option<&Table>,
 ) -> Result<(), EtfTrickError> {
+    for t in [Some(open), Some(close), Some(alloc), Some(costs), rates].into_iter().flatten() {
+        if t.index.len() != t.values.len() {
+            return Err(EtfTrickError::IndexMismatch);
+        }
+        let mut labels = HashSet::with_capacity(t.columns.len());
+        if t.columns.iter().any(|label| !labels.insert(label.as_str()))
+            || t.values.iter().any(|row| row.len() != t.columns.len())
+        {
+            return Err(EtfTrickError::ColumnMismatch);
+        }
+    }
     let pairs = [close, alloc, costs];
     for t in pairs {
         if open.index != t.index || open.values.len() != t.values.len() {
@@ -376,6 +389,65 @@ fn validate_shapes(
         }
     }
     Ok(())
+}
+
+// Nonzero finite values only. Separate their sign/significand and base-two exponent
+// so the products in a holding can be formed without losing range.
+fn split_etf_scale(value: f64) -> (f64, i32) {
+    let (normal, bias) =
+        if value.is_subnormal() { (value * (1u64 << 52) as f64, -52) } else { (value, 0) };
+    let bits = normal.to_bits();
+    let exp = ((bits >> 52) & 0x7ff) as i32;
+    let sig = f64::from_bits((bits & 0x800f_ffff_ffff_ffff) | (1023u64 << 52));
+    (sig, exp - 1023 + bias)
+}
+
+fn restore_etf_scale(value: f64, exponent: i32) -> f64 {
+    let (sig, delta) = split_etf_scale(value);
+    match exponent + delta {
+        e if e > 1023 => f64::INFINITY.copysign(sig),
+        e if e < -1075 => 0.0f64.copysign(sig),
+        // Multiply down to the subnormal range only at the final step, once.
+        e if e < -1022 => (sig * f64::from_bits(((e + 2045) as u64) << 52)) * f64::MIN_POSITIVE,
+        e => sig * f64::from_bits(((e + 1023) as u64) << 52),
+    }
+}
+
+// Range fallback for the realized bar, distinct from the holding-sizing fallback.
+fn etf_bar_pnl(h: f64, fx: f64, close: f64, mark: f64, carry: f64) -> f64 {
+    let converted = h * fx;
+    let movement = (close - mark) + carry;
+    let legacy = converted * movement;
+    if converted.is_normal() && movement.is_finite() {
+        return legacy;
+    }
+    if !h.is_finite()
+        || !fx.is_finite()
+        || !close.is_finite()
+        || !mark.is_finite()
+        || !carry.is_finite()
+    {
+        return legacy;
+    }
+    let (movement, scale) = if movement.is_finite() {
+        (movement, 0)
+    } else {
+        // Three finite prices cannot overflow after division by four. Retain the low
+        // part of the price difference so a large opposing carry can still expose it.
+        let a = close * 0.25;
+        let b = -mark * 0.25;
+        let s = a + b;
+        let v = s - a;
+        let low = (a - (s - v)) + (b - v);
+        ((s + carry * 0.25) + low, 2)
+    };
+    if h == 0.0 || fx == 0.0 || movement == 0.0 {
+        return 0.0;
+    }
+    let (h_sig, h_exp) = split_etf_scale(h);
+    let (fx_sig, fx_exp) = split_etf_scale(fx);
+    let (move_sig, move_exp) = split_etf_scale(movement);
+    restore_etf_scale(h_sig * fx_sig * move_sig, h_exp + fx_exp + move_exp + scale)
 }
 
 fn compute_etf_series(
@@ -413,10 +485,58 @@ fn compute_etf_series(
     // h_{i,t} = w_{i,t} K_t / (o_{i,t+1} phi_{i,t} sum_j |w_{j,t}|): the holdings set at the
     // close of a rebalance bar t, bought at the next open, which earn bar t + 1.
     let holdings = |t: usize, k: f64| -> Vec<f64> {
-        let abs_w_sum: f64 = alloc.values[t].iter().map(|w| w.abs()).sum();
+        let weights = &alloc.values[t];
+        let abs_w_sum: f64 = weights.iter().map(|w| w.abs()).sum();
+        if abs_w_sum == 0.0 {
+            // Empty holdings skip price and carry arithmetic while in cash.
+            return Vec::new();
+        }
+        let gross_scale = if abs_w_sum.is_finite() {
+            Some(split_etf_scale(abs_w_sum))
+        } else if weights.iter().all(|w| w.is_finite()) {
+            let max_abs = weights.iter().map(|w| w.abs()).fold(0.0, f64::max);
+            let (max_sig, max_exp) = split_etf_scale(max_abs);
+            let sum: f64 = weights.iter().map(|w| w.abs() / max_abs).sum();
+            let (sig, exp) = split_etf_scale(max_sig * sum);
+            Some((sig, exp + max_exp))
+        } else {
+            None
+        };
         (0..n_cols)
             .map(|j| {
-                alloc.values[t][j] * k / (open.values[t + 1][j] * rates.values[t][j] * abs_w_sum)
+                let w = weights[j];
+                let o = open.values[t + 1][j];
+                let fx = rates.values[t][j];
+                let numerator = w * k;
+                let price_fx = o * fx;
+                let denominator = price_fx * abs_w_sum;
+                let legacy = numerator / denominator;
+                // Keep normal arithmetic (including its rounding) and prior handling
+                // of nonfinite or zero prices/rates. Only finite inputs with ranged-out
+                // intermediate products use exponent-separated sizing.
+                let Some((gross_sig, gross_exp)) = gross_scale else {
+                    return legacy;
+                };
+                if (numerator.is_normal() && price_fx.is_normal() && denominator.is_normal())
+                    || !o.is_finite()
+                    || o == 0.0
+                    || !fx.is_finite()
+                    || fx == 0.0
+                    || !k.is_finite()
+                {
+                    return legacy;
+                }
+                if w == 0.0 || k == 0.0 {
+                    return numerator * o.signum() * fx.signum();
+                }
+                let (w_sig, w_exp) = split_etf_scale(w);
+                let (k_sig, k_exp) = split_etf_scale(k);
+                let (o_sig, o_exp) = split_etf_scale(o);
+                let (fx_sig, fx_exp) = split_etf_scale(fx);
+                restore_etf_scale(
+                    w_sig * k_sig / (o_sig * fx_sig * gross_sig),
+                    w_exp + k_exp - o_exp - fx_exp - gross_exp,
+                )
             })
             .collect()
     };
@@ -432,12 +552,9 @@ fn compute_etf_series(
         // K_t = K_{t-1} + sum_i h_{i,t-1} phi_{i,t} (delta_{i,t} + d_{i,t}), where h_{t-1} was
         // sized from bar t-1's allocation, K and FX and bar t's open.
         for (j, h_j) in h.iter().enumerate() {
-            let delta = if prev_rebalanced {
-                close.values[t][j] - open.values[t][j]
-            } else {
-                close.values[t][j] - close.values[t - 1][j]
-            };
-            k += h_j * rates.values[t][j] * (delta + costs.values[t][j]);
+            let mark = if prev_rebalanced { open.values[t][j] } else { close.values[t - 1][j] };
+            k +=
+                etf_bar_pnl(*h_j, rates.values[t][j], close.values[t][j], mark, costs.values[t][j]);
         }
         out.push((open.index[t].clone(), k));
 

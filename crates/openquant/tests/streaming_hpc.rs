@@ -375,3 +375,24 @@ fn hhi_replays_are_bitwise_reproducible() {
         assert_eq!(replay(), expected);
     }
 }
+
+#[test]
+fn hhi_normalizes_even_when_the_total_overflows() {
+    let mut state = HhiState::new(HhiConfig { lookback_events: 3 }).unwrap();
+    assert_eq!(state.update(0, f64::MAX).unwrap(), None);
+    assert_eq!(state.update(0, f64::MAX).unwrap(), None);
+    let hhi = state.update(1, f64::MAX).unwrap().unwrap();
+    assert!((hhi - 5.0 / 9.0).abs() <= 2.0 * f64::EPSILON, "{hhi}");
+    let hhi = state.update(1, f64::MAX).unwrap().unwrap();
+    assert!((hhi - 5.0 / 9.0).abs() <= 2.0 * f64::EPSILON, "{hhi}");
+}
+
+#[test]
+fn hhi_recovers_live_small_volume_after_a_dominant_event_expires() {
+    let mut state = HhiState::new(HhiConfig { lookback_events: 2 }).unwrap();
+    state.update(0, 1e300).unwrap();
+    state.update(0, 1.0).unwrap();
+    // Once 1e300 expires, the live shares are 1/4 and 3/4, not 0 and 1.
+    assert_eq!(state.update(1, 3.0).unwrap(), Some(0.625));
+    assert_eq!(state.current(), Some(0.625));
+}

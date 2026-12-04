@@ -1,4 +1,53 @@
-use openquant::etf_trick::{EtfTrick, Table};
+use openquant::etf_trick::{EtfTrick, EtfTrickError, Table};
+
+fn one_instrument(values: [f64; 6]) -> Table {
+    Table {
+        index: (0..values.len()).map(|i| i.to_string()).collect(),
+        columns: vec!["CL".to_owned()],
+        values: values.into_iter().map(|v| vec![v]).collect(),
+    }
+}
+
+#[test]
+fn in_memory_table_internals_must_match_labels() {
+    for role in 0..5 {
+        for row in [vec![], vec![8.0, 9.0]] {
+            let mut tables: [Table; 5] = std::array::from_fn(|_| one_instrument([8.0; 6]));
+            tables[role].values[2] = row;
+            let [open, close, alloc, costs, rates] = tables;
+            assert_eq!(
+                EtfTrick::from_tables(open, close, alloc, costs, Some(rates)).unwrap_err(),
+                EtfTrickError::ColumnMismatch,
+                "role {role}",
+            );
+        }
+    }
+
+    let [open, close, alloc, costs, rates] = std::array::from_fn(|_| {
+        let mut tbl = one_instrument([8.0; 6]);
+        tbl.index.pop();
+        tbl
+    });
+    assert_eq!(
+        EtfTrick::from_tables(open, close, alloc, costs, Some(rates)).unwrap_err(),
+        EtfTrickError::IndexMismatch,
+    );
+}
+
+#[test]
+fn zero_allocation_can_leave_and_reenter_cash() {
+    let etf = EtfTrick::from_tables(
+        one_instrument([8.0; 6]),
+        one_instrument([8.0, 8.0, 12.0, 16.0, 16.0, 16.0]),
+        one_instrument([1.0, 0.0, 1.0, 0.0, 1.0, 1.0]),
+        one_instrument([0.0; 6]),
+        None,
+    )
+    .unwrap();
+    // Rows 2 and 4 are flat. Row 3 buys 1/8 of an instrument for an exact PnL of 1.
+    let values: Vec<f64> = etf.get_etf_series(6).unwrap().into_iter().map(|(_, k)| k).collect();
+    assert_eq!(values, [1.0, 1.0, 2.0, 2.0]);
+}
 
 fn fixture_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/etf_trick")

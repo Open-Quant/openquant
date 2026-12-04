@@ -552,3 +552,12 @@ fn csw_matches_direct_prefix_recomputation() {
         }
     }
 }
+
+#[test]
+fn chow_oversized_min_length_keeps_empty_result_contract() {
+    let y = [4.0, 4.01, 4.02, 4.05];
+    for min_length in [2, 3, usize::MAX / 2 + 1, usize::MAX] {
+        assert!(get_chow_type_stat(&y, min_length).unwrap().is_empty());
+    }
+    assert_eq!(get_chow_type_stat(&y, 1).unwrap().len(), 2);
+}
