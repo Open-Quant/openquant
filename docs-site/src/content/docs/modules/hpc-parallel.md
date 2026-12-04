@@ -2,7 +2,7 @@
 title: "hpc_parallel"
 description: "AFML's atoms and molecules: split a job into contiguous chunks of equal work, run a callback over each in serial or on threads, and get the outputs back in order."
 status: authored
-last_authored: '2026-11-13'
+last_authored: '2026-12-04'
 audience:
   - quant-dev
   - platform-engineering
@@ -51,9 +51,12 @@ $$
 
 That is right when atoms cost the same. Many do not. Building a lower-triangular matrix —
 an overlap matrix, a distance matrix, anything with a loop over $j<k$ inside a loop over $k$
-— makes atom $k$ cost about $k$. A molecule spanning $[b_{i-1}, b_i)$ then costs about
-$(b_i^2-b_{i-1}^2)/2$, and under linear boundaries molecule $i$ costs $2i-1$ units: the last
-of $M$ molecules is $2M-1$ times as expensive as the first.
+— makes atom $k$ touch exactly $k$ cells when atoms are indexed from zero.
+For a molecule spanning $[a,b)$, its exact cell count is
+$\sum_{k=a}^{b-1}k=(b-a)(a+b-1)/2$. The continuous approximation is
+$(b^2-a^2)/2$. With equal-width linear partitions that approximation
+makes the last molecule $2M-1$ times as costly as the first; the exact ratio can differ.
+If the first molecule contains only atom zero, its cell count is zero and the ratio is undefined.
 
 `PartitionStrategy::Nested`, AFML's `nestedParts`, picks the boundaries that make those costs
 approximately equal:
@@ -102,7 +105,7 @@ let linear = partition_atoms(1_000, 4, PartitionStrategy::Linear)?;
 let nested = partition_atoms(1_000, 4, PartitionStrategy::Nested)?;
 assert_eq!(linear.iter().map(|p| p.end).collect::<Vec<_>>(), [250, 500, 750, 1000]);
 assert_eq!(nested.iter().map(|p| p.end).collect::<Vec<_>>(), [500, 707, 866, 1000]);
-// Equal atom counts, unequal work: the last linear molecule costs 7 times the first.
+// Equal atom counts, unequal work: the last linear molecule costs about 7 times the first.
 assert_eq!(linear.iter().map(cost).collect::<Vec<_>>(), [31_125, 93_625, 156_125, 218_625]);
 // Nested molecules cost the same to within 0.2%.
 assert!(nested.iter().all(|p| (cost(p) as f64 / 124_875.0 - 1.0).abs() < 2e-3));
@@ -149,6 +152,42 @@ where the callback takes a `molecule` argument and `mpPandasObj` concatenates wh
 `is_finished()` to poll and `wait()` to collect the report. It takes ownership of the input
 vector; dropping the handle does not cancel the background computation.
 
+## Empty input and invalid configuration
+
+An empty job can be a valid result without calling any user code. It is
+different from starting a misconfigured runner. `partition_atoms(0, 0, ...)`
+returns no partitions directly, but `run_parallel` validates its
+configuration even for an empty input:
+
+```rust
+use openquant::hpc_parallel::{
+    partition_atoms, run_parallel, ExecutionMode, HpcParallelConfig, HpcParallelError,
+    PartitionStrategy,
+};
+
+let atoms: [usize; 0] = [];
+let unexpected_callback = |_: &[usize]| -> Result<(), &'static str> {
+    panic!("empty jobs must not call the callback");
+};
+let config = HpcParallelConfig { mode: ExecutionMode::Serial, ..Default::default() };
+let report = run_parallel(&atoms, config, unexpected_callback)?;
+assert!(report.outputs.is_empty());
+assert!(report.metrics.progress.is_empty());
+assert_eq!(report.metrics.molecules_total, 0);
+assert!(matches!(
+    run_parallel(&atoms, HpcParallelConfig { mp_batches: 0, ..config }, unexpected_callback),
+    Err(HpcParallelError::InvalidConfig(_))
+));
+assert!(partition_atoms(0, 0, PartitionStrategy::Linear)?.is_empty());
+assert!(matches!(
+    partition_atoms(1, 0, PartitionStrategy::Linear),
+    Err(HpcParallelError::InvalidConfig(_))
+));
+```
+
+This lets an upstream filter legitimately produce no work without hiding a
+bad worker or batch configuration.
+
 ## What to watch for
 
 - **`Serial` is not the same partition as `Threaded`.** It counts as one worker, so it forms
@@ -162,7 +201,7 @@ vector; dropping the handle does not cancel the background computation.
   identities, and preserve those identities when assembling results.
 - **`partition_imbalance_ratio` measures atoms, not work.** It is the largest molecule's atom
   count over the mean. A well-balanced nested partition reports 2.0 in the example, and a
-  linear partition of a triangular job reports 1.0 while its last molecule does seven times
+  linear partition of a triangular job reports 1.0 while its last molecule does about seven times
   the work of its first.
 - **Nested assumes cost rises with the index.** The book's `nestedParts` takes an
   `upperTriang` flag for jobs whose cost *falls* with the index; this module has no such flag.

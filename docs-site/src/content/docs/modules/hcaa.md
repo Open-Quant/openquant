@@ -2,7 +2,7 @@
 title: "hcaa"
 description: "Hierarchical allocation down the cluster tree, cut into a chosen number of clusters, with a choice of risk measure: variance, standard deviation, expected shortfall, conditional drawdown, Sharpe ratio or equal splits."
 status: authored
-last_authored: '2026-11-09'
+last_authored: '2026-12-04'
 audience:
   - quant-dev
   - platform-engineering
@@ -319,6 +319,34 @@ every supplied matrix before the core applies input precedence, so even an unuse
 empty or ragged matrix raises `ValueError`. See the [HRP input-shape example](/modules/hrp/#input-shapes-and-python-errors)
 for this shared binding behavior. HCAA core shape failures are
 `HcaaError::DimensionMismatch`, also mapped to Python `ValueError`.
+
+### Missing values are not zero covariance
+
+HCAA rejects NaN or infinity in covariance, including a covariance it estimates.
+It also checks the price or return history that the selected metric consumes,
+and expected returns when used by Sharpe. Rust returns
+`HcaaError::NonFiniteInput`; Python raises `ValueError`. A covariance may have the
+right shape and still fail this check:
+
+```python
+from openquant import hcaa
+
+missing = float("nan")
+covariance = [[0.04, missing], [missing, 0.09]]
+try:
+    hcaa.allocate_hcaa(
+        ["a", "b"], covariance_matrix=covariance, allocation_metric="minimum_variance",
+    )
+except ValueError as error:
+    assert "covariance" in str(error)
+else:
+    raise AssertionError("HCAA must reject the missing covariance pair")
+```
+
+Trace the missing pair back to the aligned return history. Do not replace it
+with zero merely to get weights: zero covariance makes an assumption about how
+the assets move together. Finite values alone do not establish a well-formed
+covariance or a suitable allocation.
 
 ## What to watch for
 

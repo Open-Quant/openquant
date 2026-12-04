@@ -2,7 +2,7 @@
 title: Agent guide
 description: Entry points, canonical sources and verification steps for agents using or changing OpenQuant.
 status: authored
-last_authored: '2026-11-27'
+last_authored: '2026-12-04'
 audience:
   - coding-agent
   - platform-engineering
@@ -40,7 +40,7 @@ second list of APIs.
 | Resume or audit saved work | [Journey readback](/workflows/research-journey/#read-back-and-check-the-handoffs) and [grid artifacts](/examples/catalog/#run-a-configuration-grid-and-read-its-artifacts) | Saved inputs/configuration, exact output paths and artifact consistency; a leaderboard is not a trial registry |
 | Diagnose a failed command | [Troubleshooting](/setup/troubleshooting/) | Exact command, interpreter/import paths and the first failing gate |
 | Edit documentation | [Local build](/setup/local-build/#documentation-quality-gates) | Commit-specific source generators, example checks, links and page status; use the [prose-only checks](/setup/local-build/#check-prose-without-a-native-toolchain) for a partial pass |
-| Check a change to site navigation | [Browser navigation checks](/setup/local-build/#verify-a-navigation-change-in-a-browser) | Keep static rendered assertions separate from keyboard, mobile and theme interaction evidence |
+| Check a change to site navigation | [Browser navigation checks](/setup/local-build/#verify-a-navigation-change-in-a-browser) | Return route, browser, viewport and theme; distinguish static rendered assertions from keyboard, mobile and assistive-technology evidence |
 | Review hosted documentation checks | [Hosted evidence guide](https://github.com/Open-Quant/openquant/blob/main/CONTRIBUTING.md#read-hosted-documentation-evidence) | Record the candidate head, actual job checkout, attempt and named step; docs CI, notebook execution and deployment answer different questions |
 | Verify a documentation deployment | [Public site receipt](/setup/local-build/#check-what-readers-can-see) | Match the public index to the clean revision checked out by the deployed build, then read the changed page; package releases are separate |
 

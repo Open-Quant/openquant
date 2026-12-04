@@ -2,17 +2,40 @@
 // Native disclosures deliberately start closed, even for the current page.
 // Do not persist open state: each new page starts with a compact navigation tree.
 import { Icon, Badge } from '@astrojs/starlight/components';
+type SidebarEntry = (typeof Astro.locals.starlightRoute.sidebar)[number];
+interface Props {
+  entries: SidebarEntry[];
+  nested?: boolean;
+}
 const { entries, nested = false } = Astro.props;
+const containsCurrentPage = (entry: SidebarEntry): boolean =>
+  entry.type === 'link' ? entry.isCurrent : entry.entries.some(containsCurrentPage);
 ---
-<ul class:list={{ 'top-level': !nested }}>
-  {entries.map(entry => <li>
-    {entry.type === 'link' ? <a href={entry.href} {...entry.attrs} aria-current={entry.isCurrent ? 'page' : undefined}>
-      <span>{entry.label}</span>{entry.badge && <Badge {...entry.badge} />}
-    </a> : <details>
-      <summary><span class="group-label"><span class="large">{entry.label}</span>{entry.badge && <Badge {...entry.badge} />}</span><Icon name="right-caret" class="caret" size="1rem" /></summary>
-      <Astro.self entries={entry.entries} nested />
-    </details>}
-  </li>)}
+<!-- A visual list reset must not remove list semantics for assistive technology. -->
+<ul role="list" class:list={{ 'top-level': !nested }}>
+  {entries.map(entry => {
+    const current = entry.type === 'group' && containsCurrentPage(entry);
+    return (
+      <li>
+        {entry.type === 'link' ? (
+          <a href={entry.href} {...entry.attrs} aria-current={entry.isCurrent ? 'page' : undefined}>
+            <span>{entry.label}</span>{entry.badge && <Badge {...entry.badge} />}
+          </a>
+        ) : (
+          <details>
+            <summary data-current-section={current ? 'true' : undefined}>
+              <span class="group-label">
+                <span class="large">{entry.label}</span>{entry.badge && <Badge {...entry.badge} />}
+                {current && <span class="current-section">Current section</span>}
+              </span>
+              <Icon name="right-caret" class="caret" size="1rem" />
+            </summary>
+            <Astro.self entries={entry.entries} nested />
+          </details>
+        )}
+      </li>
+    );
+  })}
 </ul>
 <style>
   ul { list-style: none; padding: 0; margin: 0; }
@@ -21,7 +44,9 @@ const { entries, nested = false } = Astro.props;
   .top-level > li + li { margin-top: .5rem; }
   summary { display: flex; align-items: center; justify-content: space-between; gap: .4rem; cursor: pointer; padding: .35rem .5rem; }
   summary::marker, summary::-webkit-details-marker { display: none; }
-  .group-label { display: flex; align-items: center; gap: .3rem; }
+  .group-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .4rem; min-width: 0; }
+  .current-section { color: var(--oq-accent); font-size: .75em; }
+  summary :global(.caret) { flex-shrink: 0; }
   .large { font-weight: 600; }
   details[open] > summary :global(.caret) { transform: rotate(90deg); }
   a { display: flex; align-items: center; gap: .3rem; padding: .3rem .5rem; color: var(--oq-muted); text-decoration: none; }
