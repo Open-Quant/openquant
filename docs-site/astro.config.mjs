@@ -235,6 +235,15 @@ export default defineConfig({
               ],
             },
             {
+              label: 'Point-in-time Inputs',
+              collapsed: true,
+              items: [
+                { slug: 'modules/provenance' },
+                { slug: 'modules/feature-assembly' },
+                { slug: 'modules/availability' },
+              ],
+            },
+            {
               label: 'Python Modules',
               collapsed: true,
               items: [

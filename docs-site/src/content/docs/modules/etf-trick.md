@@ -2,7 +2,7 @@
 title: "etf_trick"
 description: "Turn a rebalanced basket of futures, or a single rolled contract, into one continuous series whose changes are achievable PnL."
 status: authored
-last_authored: '2026-11-13'
+last_authored: '2026-12-04'
 audience:
   - quant-dev
   - platform-engineering
@@ -187,8 +187,17 @@ here. Relative adjustment preserves positivity only when the input prices and ad
 factors are positive. The function does not reject zero old closes, negative roll ratios,
 or non-finite prices; validate those inputs before relying on a positive continuous series.
 
-Both examples on this page are the program in `crates/openquant/examples/docs_etf_trick.rs`;
-the output shown is what it prints.
+To reproduce both output blocks, run the example from the checkout root:
+
+```bash
+cargo run --quiet --locked -p openquant --example docs_etf_trick
+```
+
+The [ETF output check](/setup/local-build/#check-the-four-rust-only-illustrations-and-etf-output)
+compares both blocks with the program's stdout. The roll figure is an independent
+calculation, not captured program output. Backward-adjusted closes are analytical
+values, not historical execution prices; use the original contract quotes for
+fills and price-based execution costs.
 
 ## What to watch for
 

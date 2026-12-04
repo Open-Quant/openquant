@@ -2,7 +2,7 @@
 title: "combinatorial_optimization"
 description: "Exhaustive search over small integer problems, and over single-instrument trading paths with a fixed cost per trade, as an exact baseline for heuristic solvers."
 status: authored
-last_authored: '2026-11-13'
+last_authored: '2026-12-04'
 audience:
   - quant-dev
   - platform-engineering
@@ -38,9 +38,9 @@ sidebar:
   badge: Module
 ---
 
-Some problems have no convexity to exploit. A fixed commission per trade, a lot size, a
-threshold rule: each makes the objective jump, and a gradient-based optimiser either cannot
-be applied or finds a local answer. AFML's Chapter 21 takes the blunt route. If the choices
+A fixed commission can make the objective jump, and integer lots constrain which
+portfolios are even attainable. A smooth continuous optimum may not describe the original
+problem. AFML's Chapter 21 takes the blunt route. If the choices
 are discrete and finite, list every one, score it, and keep the best. Nothing about the
 objective needs to be smooth, convex or even continuous. For a fixed, deterministic
 objective and comparison sense, the answer is the global optimum over the enumerated set. The price is that the number of candidates grows exponentially, which is why the
@@ -75,7 +75,9 @@ objective of its own that is not the chapter's.
 ## Two search spaces
 
 **`DecisionSchema`** is a list of `IntegerVariable { lower, upper, step }`, each an arithmetic
-grid. `solve_exact` visits the Cartesian product in lexicographic order and calls your
+grid. The upper bound is included only if the grid lands on it: `lower = 0`,
+`upper = 5`, `step = 2` gives `0, 2, 4`. `solve_exact` visits the Cartesian
+product in lexicographic order and calls your
 `IntegerObjective::evaluate` on each point. It refuses to start if the product has more than
 `max_enumeration` points.
 
@@ -99,7 +101,8 @@ charges the same for a trade of one unit as for a trade of a hundred.
 ## A fixed cost changes the path
 
 Five steps, up to three units long, flat at the start and the end. The forecast is two
-steps up, one down, one up, one flat. Every path is scored for four ticket costs:
+steps up, one down, one up, one flat. The table compares four ticket costs; the snippet
+asserts all four winning paths and their scores:
 
 ```rust
 use openquant::combinatorial_optimization::{
@@ -141,16 +144,23 @@ let best_trades = |fixed_ticket_cost| {
     solve_trading_trajectory_exact(&schema, &objective)
 };
 
-// Free to trade: sell out ahead of the dip and buy back after it.
+// No fixed ticket fee: sell out ahead of the dip and buy back after it.
 let free = best_trades(0.0)?;
 assert_eq!(free.best_path.trades, [3, 0, -3, 3, -3]);
 assert_eq!(free.evaluated_paths, 256);
+assert!((free.best_objective - 0.129).abs() < 1e-12);
+let cheap = best_trades(0.01)?;
+assert_eq!(cheap.best_path.trades, free.best_path.trades);
+assert!((cheap.best_objective - 0.089).abs() < 1e-12);
 // Dodging the dip takes two more tickets, and at 0.03 they cost more than it saves.
 let costly = best_trades(0.03)?;
 assert_eq!(costly.best_path.trades, [3, 0, 0, 0, -3]);
 assert_eq!(costly.best_path.inventory_path, [0, 3, 3, 3, 3, 0]);
+assert!((costly.best_objective - 0.042).abs() < 1e-12);
 // At 0.1 the round trip does not pay for its two tickets.
-assert_eq!(best_trades(0.1)?.best_path.trades, [0, 0, 0, 0, 0]);
+let flat = best_trades(0.1)?;
+assert_eq!(flat.best_path.trades, [0, 0, 0, 0, 0]);
+assert_eq!(flat.best_objective, 0.0);
 ```
 
 | `fixed_ticket_cost` | best trades | net objective |
@@ -163,6 +173,18 @@ assert_eq!(best_trades(0.1)?.best_path.trades, [0, 0, 0, 0, 0]);
 An optimiser that simply drops the ticket term gives the first row's answer at every cost.
 A convex relaxation need not drop it entirely: it may retain a lower-bound cost model,
 whose solution still needs checking against the original discrete objective. Each row is a global optimum over the 256 feasible paths.
+
+To see when the decision changes, write each path's score as its zero-ticket
+score minus the number of nonzero trades times the ticket cost. The best
+zero-ticket scores by ticket count are `0 → 0`, `2 → 0.102`, `3 → 0.102`,
+`4 → 0.129`, and `5 → 0.114`; a one-ticket path cannot start and end flat.
+For a positive ticket cost, the two-ticket path therefore dominates the
+three-ticket path, and the four-ticket path dominates the five-ticket path.
+The switch from trading around the dip to holding through it occurs at
+$(0.129-0.102)/(4-2)=0.0135$; holding breaks even with staying flat at
+$0.102/2=0.051$. These thresholds are exact for this example's decimal
+inputs in rational arithmetic. At the exact break-even values, the competing
+strategies tie mathematically; do not assume the Rust floating-point scores reflect an exact tie.
 
 <img src="/figures/modules/combinatorial-optimization.svg" alt="Three inventory step paths: at zero ticket cost, sell before the dip and buy back; at 0.03, hold through it; at 0.1, stay flat." />
 
@@ -188,7 +210,10 @@ re-evaluated at that decision within `1e-9 * max(1, abs(value))`, or the call fa
 The gap is not floored. It is nonnegative for a stable, deterministic objective and sense
 shared by both runs, subject to floating-point arithmetic. The trait does not enforce that
 contract: changing state, random draws or external data between evaluations can invalidate
-the comparison and even produce a negative gap. Freeze those inputs before comparing solvers.
+the comparison and even produce a negative gap. Freeze those inputs before comparing
+solvers. The adapter's `evaluated_candidates` is self-reported, and the comparison checks only the returned decision and score. It is not
+a certificate that a heuristic searched its entire domain or will reproduce this gap on
+a larger instance.
 
 ```rust
 use openquant::combinatorial_optimization::{
@@ -262,10 +287,12 @@ gap of 28 is what an exact baseline is for: without it, the heuristic's answer l
 
 - **The search space is exponential.** A trajectory with $T$ steps and $m$ allowed trades per
   step has up to $m^T$ paths: 7 trades over 5 steps is 16,807 before the inventory bounds
-  prune it, and over 10 steps it is 282 million. Treat hitting `max_paths` or
-  `max_enumeration` as the signal to write an adapter, not to raise the cap. The adapter runs
-  through `solve_with_adapter` above the cap; only the comparison against `solve_exact` needs
-  a box small enough to enumerate.
+  prune it, and over 10 steps it is 282 million. Decide which limit you hit before
+  changing the strategy: `solve_with_adapter` bypasses `max_enumeration` for a discrete
+  box, not `max_paths` for a trading trajectory. There is no trajectory adapter in this
+  module. Use a smaller feasible trajectory for the exact baseline and, for a larger
+  trajectory, use a separate solver that enforces the same per-step and terminal
+  constraints.
 - **`enumerate_trading_paths` holds every path in memory**, and
   `solve_trading_trajectory_exact` calls it, so memory grows with the path count, not just
   time. `solve_exact` over a `DecisionSchema` visits combinations without storing them all,
@@ -273,14 +300,19 @@ gap of 28 is what an exact baseline is for: without it, the heuristic's answer l
 - **`max_paths` counts feasible paths, and a schema with exactly that many is accepted.**
   Before this was fixed, a schema with exactly `max_paths` feasible paths was rejected
   whenever the terminal-inventory constraint pruned a path after the last one was found.
-  `max_enumeration` counts every point in the box, feasible or not.
+  `max_enumeration` counts every point in the box. Neither cap limits elapsed time;
+  trajectory search also visits prefixes and terminal-infeasible paths that do not
+  count against `max_paths`.
 - **An objective cannot mark a candidate infeasible.** Returning an error aborts the whole
-  search, and so does a non-finite score (`ObjectiveNotFinite`). Constraints that the box or
-  the inventory bounds cannot express must be a large finite penalty.
+  search, and so does a non-finite score (`ObjectiveNotFinite`). If the schema cannot
+  express a constraint, give violating candidates a finite score strictly worse than
+  every feasible score when you have such a bound. Check that the returned candidate
+  actually satisfies the constraint: if every candidate violates it, the solver can
+  still return a penalized point.
 - **The objective is caller-defined arithmetic.** Return finite scores with consistent units
   and a fixed `ObjectiveSense`; the solver does not make forecasts causal or calibrate
   penalties. Even two finite extreme scores can overflow their reported difference.
-- **Ties go to the first candidate found.** The comparison is strict, and enumeration is in
+- **Exact-search ties go to the first candidate found.** The comparison is strict, and enumeration is in
   lexicographic order from the lower bounds, so among equal scores the smallest decision
   (or the path that trades lowest first) wins.
 - **The built-in objective is a single instrument with linear impact.** Impact is

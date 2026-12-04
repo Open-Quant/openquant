@@ -2,7 +2,7 @@
 title: Local Build Setup
 description: Build the Rust core, run its tests, and run the documentation quality gates.
 status: authored
-last_authored: '2026-11-27'
+last_authored: '2026-12-04'
 audience:
   - quant-dev
   - platform-engineering
@@ -55,6 +55,12 @@ bun run dev
 Without Bun, use `npm ci` and `npm run dev`. The site itself runs on Node;
 Bun is the package manager and script runner used by CI.
 
+If Astro exits before the build while trying to create its telemetry configuration
+(for example, `mkdir ~/.config/astro` in an isolated checkout with a read-only
+home), rerun without telemetry: `ASTRO_TELEMETRY_DISABLED=1 npm run build`
+(POSIX shells). This does not change the site checks. A later error binding a
+local preview port is a separate hosting failure, not a failed static build.
+
 For the **full documentation gate**, first build the Python extension using
 [the contributor setup](https://github.com/Open-Quant/openquant/blob/main/CONTRIBUTING.md#setup),
 then run:
@@ -103,7 +109,7 @@ npm run check:links
 ### Check prose without a native toolchain
 
 For a prose-only review without Cargo or a built extension, run this
-dependency-free subset from `docs-site/` in a checkout with Git history:
+dependency-free subset from `docs-site/` in a checkout with full Git history:
 
 ```bash
 node scripts/check-content-schema.mjs
@@ -130,23 +136,48 @@ without them, log missing targets as a coverage gap rather than a pass.
 
 ### Verify a navigation change in a browser
 
-Start with a fresh tab on a deep module page and repeat at a narrow mobile
-viewport, about 320 CSS pixels. Use the built site under `/openquant/`, not a
-file URL. Capture the viewport, browser, theme and the result of each step:
+Build the site and start `npm run preview` from `docs-site/`. Open the built
+site under `/openquant/`, not a file URL or the live site. Start on
+[Availability](/modules/availability/) to exercise two levels of disclosure.
 
-1. On mobile, open the navigation menu. All section disclosures should start
-   closed; a deep link must not expand its ancestors automatically.
-2. With Tab, reach a section summary and check that its focus is visible.
-   With Enter or Space, expand it, reach a child link, and follow that link.
-3. On the new page, reopen the mobile menu if needed. The disclosures should
-   start closed again. Expand the current section and confirm it marks the current
-   page. Try both themes and check that code or table scrolling does not force the
-   whole page to scroll sideways.
+If preview reports a background process but the URL is unreachable, serve
+the already-built files directly. The base-path directory is needed so that
+links and assets emitted for GitHub Pages still resolve. From `docs-site/`:
+
+```bash
+(
+  serve_root=$(mktemp -d) || exit 1
+  trap 'rm -f "$serve_root/openquant"; rmdir "$serve_root"' EXIT
+  ln -s "$PWD/dist" "$serve_root/openquant" || exit 1
+  python3 -m http.server 4321 --bind 127.0.0.1 --directory "$serve_root"
+)
+```
+
+Open `http://127.0.0.1:4321/openquant/modules/availability/` and verify the
+page and its styles load before exercising controls. Stop the server with
+Ctrl+C. This serves your local HTML and assets; it does not build them or
+simulate GitHub Pages' deployment. If the environment forbids opening local
+sockets, report the browser check as blocked and keep the static checks separate.
+
+| Check | What to do and record |
+| --- | --- |
+| Desktop keyboard, both themes | In a fresh browser context, Tab to **Modules**. Check visible focus against the sidebar in light and dark. Open with Enter, open **Point-in-time Inputs** with Space, then follow the Feature Assembly link. The groups should be closed on arrival. |
+| Mobile menu, about 320 CSS px | Tab to **Menu** and open it from the keyboard. Check the outer group says **Current section** without opening itself. Dismiss with Escape and verify focus returns to **Menu**. Reopen and follow a nested link; the new page should start with the mobile menu and section disclosures closed. |
+| Current page and overflow | In both themes, reopen the current group and check the current link. On the [Python API index](/api/python/), Tab to **Python modules table, scroll horizontally if needed**. At 320 CSS px, use the right arrow to scroll the table without making the document overflow sideways. Repeat in the first long Rust command block on this page; the table and the code are separate scroll targets. |
+
+Generated Python API leaf pages are not individually in the sidebar. Confirm
+their **Related documentation** links rather than expecting the index to be
+marked current on a leaf. For a screen-reader check, record the specific browser
+and assistive technology and whether it announces the list and the expanded
+state; a keyboard-only check does not test those announcements.
 
 The [rendered design tests](https://github.com/Open-Quant/openquant/blob/main/docs-site/scripts/tests/design-system.test.mjs)
-cover initial HTML state and the current-page mark. They do not exercise keyboard
-input, focus order or viewport interaction. A targeted browser pass is not a
-comprehensive accessibility audit.
+inspect initial HTML, including native closed disclosures, list semantics and a
+named mobile menu control. They do not exercise interaction. In a review receipt,
+record the commit, browser and version, viewport, theme, route, and outcomes
+separately for rendered HTML, keyboard navigation, mobile and any assistive
+technology used. If the browser does not launch, mark interaction **blocked**;
+a screenshot or static check alone does not clear it.
 
 ### Check the four Rust-only illustrations and ETF output
 
@@ -187,6 +218,25 @@ block fails. A compilation pass from `check:examples` cannot replace this check.
 If the output drifts, inspect `crates/openquant/examples/docs_etf_trick.rs`, the
 module implementation and the page's expectations before updating either side.
 Do not copy new output into the page until its calculations are justified.
+
+### Run the Rust module doctests on their own
+
+If you changed the API usage or assertions, use the corresponding filter on the
+crate's executable doctests from the repository root:
+
+```bash
+cargo test --locked -p openquant --doc combinatorial_optimization
+cargo test --locked -p openquant --doc etf_trick
+cargo test --locked -p openquant --doc fingerprint
+cargo test --locked -p openquant --doc hpc_parallel
+```
+
+These run examples embedded in Rust source, not fences embedded in the site.
+A successful command with `0 tests` does not verify the module; check the filter
+and the reported executed count. The site-wide `check:examples` instead compiles the
+site's Rust fences without running them. If you change a site's numeric assertion,
+execute that fence against the exact candidate too; the ETF stdout gate above
+is a separate comparison against the page's displayed output.
 
 These focused checks diagnose a change; they do not replace the full documentation
 gate above or the Rust integration tests for the affected module.
@@ -322,11 +372,23 @@ and then fail to start every example from the repository root. If the requested
 executable is missing or cannot import `openquant`, the gate does not fall back
 to another environment. Do not include command-line arguments in the value.
 When the variable is unset or empty, discovery tries the checkout's `.venv`
-interpreters, then `python3`. Read the `via ...` path in the opening summary. When a local
-native extension is present under `python/openquant/`, the checker prepends the
-checkout's Python source to `PYTHONPATH`; otherwise an installed package can satisfy
-the import. Confirm the actual package and extension paths before treating a pass
-as evidence for this checkout.
+interpreters, then `python3`. Read the `via ...` path in the opening summary.
+The checker automatically prepends the checkout's Python source only if it finds
+a regular extension file under `python/openquant/`. A symlink to a built extension
+does **not** trigger this detection: the selected interpreter can then import its
+older installed package, even though the checkout's extension is usable.
+
+Prefer a freshly built extension. When intentionally checking a checkout with a
+known-provenance linked extension, select both the interpreter and the source
+directory explicitly. From the repository root:
+
+```bash
+PYTHONPATH="$PWD/python" .venv/bin/python -c 'import openquant, openquant._core as core; print(openquant.__file__, core.__file__, sep="\n")'
+PYTHONPATH="$PWD/python" DOC_PYTHON="$PWD/.venv/bin/python" node docs-site/scripts/check-doc-python-examples.mjs
+```
+
+This checks which paths are imported, not whether the linked binary was built from
+this source. Retain its build provenance; do not treat a path or symlink as proof.
 
 | Report | Meaning and next check |
 | --- | --- |
@@ -376,6 +438,12 @@ page's last content change. AI-authored changes stop at `authored` with a curren
 the page is incomplete. The gate reads Git history and considers the mtime
 of working-tree edits. It compares the body when a change looks stale, so
 moving only frontmatter does not ordinarily require rereading unchanged prose.
+
+First run `git rev-parse --is-shallow-repository`. If it prints `true`, fetch
+the history from the expected upstream (for a normal clone,
+`git fetch --unshallow origin`) or use a full checkout. A shallow boundary can
+make unchanged older pages look newly authored. Do not bump unrelated dates
+based on that result; CI and Pages check out the full history for this gate.
 
 Run `npm run check:content-schema` from `docs-site/` on the **committed
 candidate** as well as the working copy. If an integration tool reconstructs
