@@ -2,7 +2,7 @@
 title: Examples Catalog
 description: Runnable examples that ship in this repository, and what each one demonstrates.
 status: authored
-last_authored: '2026-11-21'
+last_authored: '2026-12-05'
 audience:
   - quant-dev
   - platform-engineering
@@ -10,9 +10,8 @@ sidebar:
   order: 1
 ---
 
-Every example below is a file in this repository that you can execute. The
-point of this page is that you should not have to trust a snippet: each
-entry names the file, the command that runs it, and what it demonstrates.
+Start with a runnable file or a checked, copyable example. File-based entries
+name the file, the command that runs it, and what it demonstrates.
 
 Choose the environment for the example, rather than building everything first.
 Run repository-relative commands from the repository root.
@@ -20,6 +19,7 @@ Run repository-relative commands from the repository root.
 | Path | Required environment | Evidence produced |
 | --- | --- | --- |
 | `examples/point_in_time_data.py` | Python standard library only | A small revision-selection demonstration |
+| [Pinned trade archive replay](/workflows/point-in-time-data/#replay-a-pinned-raw-trade-archive) | Python 3.11+ standard library only | Exact trade IDs and two-print bar totals from a synthetic ZIP |
 | Configured offline labs below | Python 3.11+ and NumPy; some labs also need SciPy | Synthetic report, run receipt and optional exact replay |
 | Library pipeline and fitted walkthroughs | Python package and native extension built from the selected checkout | API results or a fitted synthetic research report |
 | Research notebooks | Built bindings plus a working Jupyter kernel | Executed cells, tables and figures |

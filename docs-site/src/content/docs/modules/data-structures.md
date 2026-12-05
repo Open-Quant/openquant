@@ -2,7 +2,7 @@
 title: "data_structures"
 description: "Time, tick, volume, dollar, run and imbalance bars built from a stream of trades."
 status: authored
-last_authored: '2026-11-13'
+last_authored: '2026-12-05'
 audience:
   - quant-dev
   - platform-engineering
@@ -538,7 +538,9 @@ resolution and duplicate policy before choosing the frame wrapper. Do not add
 invented timestamp offsets to force trades through the cleaner: those offsets
 change ordering and time-bar membership. A native call requires you to supply the
 correct order and validate the prices and sizes yourself. If the feed does not
-establish an order among equal timestamps, record that ambiguity.
+establish an order among equal timestamps, record that ambiguity. The
+[offline archive replay](/workflows/point-in-time-data/#replay-a-pinned-raw-trade-archive)
+shows how to keep exact trade IDs and audit tied prints before comparing native results.
 
 ### A bar-construction handoff
 
