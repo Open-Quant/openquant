@@ -60,6 +60,9 @@ use std::path::Path;
 use chrono::NaiveDate;
 use csv::StringRecord;
 
+#[path = "etf_trick/nav_sum.rs"]
+mod nav_sum;
+
 /// Errors returned by the ETF trick and roll-gap functions.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum EtfTrickError {
@@ -551,11 +554,11 @@ fn compute_etf_series(
     for t in (start + 1)..(n_rows - 1) {
         // K_t = K_{t-1} + sum_i h_{i,t-1} phi_{i,t} (delta_{i,t} + d_{i,t}), where h_{t-1} was
         // sized from bar t-1's allocation, K and FX and bar t's open.
-        for (j, h_j) in h.iter().enumerate() {
+        let contributions = h.iter().enumerate().map(|(j, h_j)| {
             let mark = if prev_rebalanced { open.values[t][j] } else { close.values[t - 1][j] };
-            k +=
-                etf_bar_pnl(*h_j, rates.values[t][j], close.values[t][j], mark, costs.values[t][j]);
-        }
+            etf_bar_pnl(*h_j, rates.values[t][j], close.values[t][j], mark, costs.values[t][j])
+        });
+        k = nav_sum::sum(k, contributions);
         out.push((open.index[t].clone(), k));
 
         let rebalanced = alloc.values[t] != alloc.values[t - 1];
