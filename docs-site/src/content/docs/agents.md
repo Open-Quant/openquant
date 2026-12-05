@@ -2,7 +2,7 @@
 title: Agent guide
 description: Entry points, canonical sources and verification steps for agents using or changing OpenQuant.
 status: authored
-last_authored: '2026-12-04'
+last_authored: '2026-12-05'
 audience:
   - coding-agent
   - platform-engineering
@@ -258,7 +258,11 @@ Its runnable Python fences and displayed output are covered by
    The frame wrapper aggregates closes, not input highs and lows.
 2. Compare raw and retained rows before explaining a missing bar. The frame cleaner
    deduplicates `(symbol, ts)`; switching to `_core.bars` preserves duplicates but
-   also transfers sorting and input validation to the caller.
+   also transfers sorting and input validation to the caller. For archive replay,
+   keep the trusted archive pin and source row locators with the trade IDs. The
+   [offline replay](/workflows/point-in-time-data/#replay-a-pinned-raw-trade-archive)
+   checks tied prints and exact totals, but does not check historical delivery or
+   native builder parity.
 3. Keep a continuous symbol history together, or record the intended reset rule.
    A batch-size optimization that splits a symbol can change behavior. Verify
    equivalence against one continuous pass, including any state carried between batches. Equal time-bar counts can conceal different

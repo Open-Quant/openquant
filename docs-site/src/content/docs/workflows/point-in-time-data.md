@@ -2,7 +2,7 @@
 title: Select data available at a historical decision
 description: Separate observation dates, revisions and availability, then identify the exact selected values with an offline example.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-05'
 audience:
   - quant-dev
   - platform-engineering
@@ -170,6 +170,76 @@ universe membership or a label that was unresolved at training time. Record any 
 rules for delistings and corporate-action revisions rather than assuming this economic-data
 example covers them. The [model-selection walkthrough](/workflows/model-selection-holdout/)
 shows a training/holdout boundary; it does not supply a provider archive.
+
+## Replay a pinned raw-trade archive
+
+An economic observation and a trade print have different identities. Two prints can
+share a timestamp and still contribute separately to a tick bar. Do not pass raw
+prints through an OHLCV cleaner that deduplicates `(symbol, ts)`. See the
+[native versus frame example](/modules/data-structures/#check-which-trades-cleaning-retained)
+for that failure mode.
+
+This repository-only experiment accepts a bounded ZIP with one headerless,
+2025-or-later Binance Spot raw-trades CSV member. The example invents every row.
+Copy the block into a script and run it from the repository root with Python 3.11+;
+it needs no native extension, credentials or download.
+
+```python
+from fractions import Fraction
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+# The experiment is not part of the installed openquant API.
+sys.path.insert(0, str(Path("experiments").resolve()))
+from trade_archive_import import ArchiveSpec, load_verified_archive
+from trade_snapshot_replay import Snapshot, exact_tick_bars
+
+stamp = 1_735_689_600_000_000
+first_id = 2**53 + 1
+member = "synthetic.csv"
+buffer = BytesIO()
+with ZipFile(buffer, "w") as archive:
+    archive.writestr(
+        member,
+        f"{first_id},100.25,0.5,50.125,{stamp},true,false\n"
+        f"{first_id + 1},100.75,0.5,50.375,{stamp},true,false\n",
+    )
+
+raw_bytes = buffer.getvalue()
+# Hashing our own fixture supplies a test input, not independent provenance.
+snapshot = Snapshot("synthetic-demo", sha256(raw_bytes).hexdigest(),
+                    ("binance", "spot", "TESTUSD", "trades"))
+spec = ArchiveSpec(snapshot, member, 2, stamp, stamp + 1)
+verified = load_verified_archive(BytesIO(raw_bytes), spec)
+ids = [row.id for row in verified.ordered()]
+assert ids == [first_id, first_id + 1]
+bar, = exact_tick_bars(verified, 2)
+quantity, quote_notional, tick_count = bar[-3:]
+assert (quantity, quote_notional, tick_count) == (Fraction(1), Fraction(201, 2), 2)
+print("exact trade IDs:", *ids)
+print(f"tick bar: count={tick_count} quantity={quantity} quote_notional={quote_notional}")
+```
+
+```text
+exact trade IDs: 9007199254740993 9007199254740994
+tick bar: count=2 quantity=1 quote_notional=201/2
+```
+
+The IDs stay integers, including above the exact integer range guaranteed for
+binary64. Equal-time trades follow CSV row order here; reproducible order is
+not proof of venue order. The notional above is the exact sum of price ×
+quantity in quote units, not the sum of the reported quote-quantity column.
+
+For a real archive, supply the expected digest, member, count and half-open
+event window from a separately trusted record; deriving them all from the file
+being checked cannot detect substitution. A matching digest proves agreement with
+the pin, not historical delivery or complete market coverage. Comparing two
+pinned snapshots can show an observed absence or a changed row, not confirm an
+exchange cancel or correction. For that claim, retain provider revision messages,
+receive order and decision cutoffs independently.
 
 ## Interpret the evidence before using a result
 
