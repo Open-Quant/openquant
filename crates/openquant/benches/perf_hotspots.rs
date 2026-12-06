@@ -1,6 +1,7 @@
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use openquant::bet_sizing::{bet_size_reserve, bet_size_reserve_full};
+use openquant::etf_trick::{EtfTrick, Table};
 use openquant::sampling::{
     get_av_uniqueness_from_triple_barrier, get_ind_mat_average_uniqueness, get_ind_matrix,
 };
@@ -101,6 +102,77 @@ fn bench_ind_mat_average_uniqueness(c: &mut Criterion) {
     });
 }
 
+fn etf_table(rows: usize, width: usize, f: impl Fn(usize, usize) -> f64) -> Table {
+    Table {
+        index: (0..rows).map(|i| format!("bar_{i}")).collect(),
+        columns: (0..width).map(|i| format!("asset_{i}")).collect(),
+        values: (0..rows).map(|i| (0..width).map(|j| f(i, j)).collect()).collect(),
+    }
+}
+
+fn bench_etf_series(c: &mut Criterion) {
+    let rows = 4096;
+    for (width, periodic, name) in [
+        (8, false, "etf_trick/series_8_constant"),
+        (128, true, "etf_trick/series_128_periodic"),
+        (512, true, "etf_trick/series_512_periodic"),
+    ] {
+        let price = |i, j| 40.0 + 0.73 * j as f64 + (i % 19) as f64 * 0.001;
+        let open = etf_table(rows, width, price);
+        let close = etf_table(rows, width, |i, j| price(i + 1, j));
+        let alloc = etf_table(rows, width, |i, j| {
+            let weight = 1.0 + if periodic { ((i / 43 + j) % 7) as f64 * 0.01 } else { 0.0 };
+            if j % 3 == 0 {
+                -weight
+            } else {
+                weight
+            }
+        });
+        let carry =
+            etf_table(rows, width, |i, j| if (i + j) % 5 == 0 { 0.000011 } else { -0.000001 });
+        let etf = EtfTrick::from_tables(open, close, alloc, carry, None).unwrap();
+        let expected = etf.get_etf_series(100).unwrap();
+        assert_eq!(expected.len(), rows - 2);
+        assert!(expected.iter().all(|(_, nav)| nav.is_finite()));
+        c.bench_function(name, |b| {
+            b.iter(|| black_box(black_box(&etf).get_etf_series(100).unwrap()));
+        });
+    }
+}
+
+fn bench_etf_exact_replay(c: &mut Criterion) {
+    // Flat prices and equal weights give exactly one unit per asset at opening NAV 1.
+    // An intermediate same-sign overflow forces exact replay even though the final NAV is 1.
+    // Measure the trigger near either end without compounding a poisoned NAV from a prior bar.
+    let width = 128;
+    let rows = 4;
+    for (start, name) in
+        [(0, "etf_trick/exact_replay_128_early"), (width - 4, "etf_trick/exact_replay_128_late")]
+    {
+        let price = etf_table(rows, width, |_, _| 1.0 / width as f64);
+        let alloc = etf_table(rows, width, |_, _| 1.0);
+        let carry = etf_table(rows, width, |i, j| {
+            if i != 2 || j < start || j >= start + 4 {
+                0.0
+            } else if j < start + 2 {
+                f64::MAX
+            } else {
+                -f64::MAX
+            }
+        });
+        let etf = EtfTrick::from_tables(price.clone(), price, alloc, carry, None).unwrap();
+        assert_eq!(etf.get_etf_series(100).unwrap()[1].1, 1.0);
+        c.bench_function(name, |b| {
+            // A batch keeps the reported mean above the CI gate's 50 µs floor.
+            b.iter(|| {
+                for _ in 0..64 {
+                    black_box(black_box(&etf).get_etf_series(100).unwrap());
+                }
+            });
+        });
+    }
+}
+
 fn synthetic_events(n: usize) -> (Vec<(NaiveDateTime, NaiveDateTime)>, Vec<f64>) {
     let start = NaiveDate::from_ymd_opt(2020, 1, 1)
         .expect("valid date")
@@ -125,6 +197,8 @@ criterion_group!(
     bench_bet_sizing_reserve_fit,
     bench_bet_sizing_reserve_reuse_fit,
     bench_av_uniqueness_from_triple_barrier,
-    bench_ind_mat_average_uniqueness
+    bench_ind_mat_average_uniqueness,
+    bench_etf_series,
+    bench_etf_exact_replay
 );
 criterion_main!(perf_hotspots);
