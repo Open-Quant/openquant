@@ -6,12 +6,12 @@ Run from the checkout root:
 python -m unittest discover -s experiments -p 'test_utdf_trade_payload.py'
 ```
 
-`utdf_trade_payload.py` takes one **already framed** version-1 message body.
+`utdf_trade_payload.py` takes one **already framed** ASCII version-1 message body (0x31, not 0x01).
 It decodes the identity, price/size and source-clock subset of TM (short
 report), TN (long report), TO (cancel/error) and TP (correction) described in
 the [September 2026 UTP output specification](https://www.utpplan.com/DOC/UtpBinaryOutputSpec.pdf#page=19),
 §§2.3.1–2.3.4. The unsigned big-endian fields and price/volume units follow
-§1.2.2; see also §3.15 for TO's C/E codes. TQ prior-day as-of reports are out of
+§1.2.2; the protocol version is a one-byte ASCII field (§§1.2.3 and 2.1). See also §3.15 for TO's C/E codes. TQ prior-day as-of reports are out of
 scope; their IDs do not meet the same uniqueness contract. Unsigned IDs
 stay Python integers; decimal scales are exact. Sale conditions and
 consolidated statistics are not interpreted.

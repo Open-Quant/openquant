@@ -51,7 +51,7 @@ class TradePayload:
 
 
 # UTP Binary Output v4.1 (September 2026), §§2.3.1–2.3.4. The byte for
-# protocol version is 1 in these layouts; it is not the PDF version number.
+# protocol version is ASCII 1 in these layouts; it is not the PDF version number.
 _LENGTHS = {b"TM": 67, b"TN": 81, b"TO": 146, b"TP": 176}
 
 
@@ -77,8 +77,8 @@ def _ascii(value: bytes) -> str:
 
 def decode_trade_payload(payload: bytes) -> TradePayload:
     """Decode one exact message, rejecting TQ and every unsupported layout."""
-    if type(payload) is not bytes or not payload or payload[0] != 1:
-        raise ValueError("expected version-1 bytes")
+    if type(payload) is not bytes or payload[:1] != b"1":
+        raise ValueError("expected ASCII version-1 bytes")
     wire = payload[1:3]
     if wire not in _LENGTHS:
         raise ValueError("unsupported UTDF message type")
