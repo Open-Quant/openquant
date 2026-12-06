@@ -2,7 +2,7 @@
 title: Quickstart
 description: Build OpenQuant from source, run a synthetic pipeline and interpret its output.
 status: authored
-last_authored: '2026-11-21'
+last_authored: '2026-12-06'
 audience:
   - quant-dev
   - platform-engineering
@@ -41,7 +41,8 @@ This guide builds the Python package and its PyO3 extension from the same
 checkout. The distribution name is `pyopenquant`; the import name is `openquant`.
 Do not `pip install openquant`: that name belongs to an unrelated project.
 See [release status](/project/governance/#versioning-and-releases) if you want
-to use a packaged release instead.
+to use a packaged release instead. To validate an already-built candidate without
+compiling locally, use the [packaged wheel checks](/setup/python-bindings/#test-a-ci-wheel-without-compiling-locally).
 
 ```bash
 uv venv --python 3.13 .venv
