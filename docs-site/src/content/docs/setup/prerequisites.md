@@ -2,7 +2,7 @@
 title: Prerequisites
 description: Toolchain OpenQuant requires, how to install it on each platform, and why each version floor exists.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-06'
 audience:
   - quant-dev
   - platform-engineering
@@ -90,6 +90,8 @@ wheel smoke loop covers 3.11, 3.12 and 3.13 on its platform matrix; it runs
 for releases, manual dispatches and pull requests matching its packaging
 path filter. These are configured checks, not a claim that every Python
 version allowed by the open-ended package metadata has been tested.
+For a separate same-artifact check at the minimum NumPy, Polars and PyArrow
+versions, see [dependency-floor rehearsal](/setup/python-bindings/#check-the-dependency-floors-on-the-same-wheel).
 :::
 
 :::note[Bun is not required]

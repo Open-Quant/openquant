@@ -2,7 +2,7 @@
 title: Python Bindings Setup
 description: Build the PyO3 extension, install it into a virtual environment, and prove it imports.
 status: authored
-last_authored: '2026-11-26'
+last_authored: '2026-12-06'
 audience:
   - quant-dev
   - platform-engineering
@@ -191,6 +191,70 @@ test establishes the exercised **packaged** paths on that host. It does not test
 uncommitted Python changes, establish cross-platform support or prove the
 artifact was published to PyPI. A wheel from an earlier commit is not a drop-in
 replacement for qualifying the current source checkout.
+
+### Check the dependency floors on the same wheel
+
+Default dependency resolution can pass with newer packages while the documented
+minimum versions fail. For a release rehearsal, repeat the packaged smoke test in
+a second fresh **Linux x86-64, CPython 3.11** environment with the **same**
+compatible wheel. These versions are the lower bounds in
+[`pyproject.toml`](https://github.com/Open-Quant/openquant/blob/main/pyproject.toml)
+for this example; for a different candidate, check its own source and wheel
+metadata first.
+
+From outside the checkout, replace the two absolute paths and the expected
+version below with the candidate's values:
+
+```bash
+wheel="/absolute/path/to/compatible-candidate.whl"
+checkout="/absolute/path/to/the-candidate-source"
+expected_version="0.1.0"
+sha256sum "$wheel"
+uv venv --python 3.11 .venv-wheel-floor
+uv pip install --python .venv-wheel-floor/bin/python "$wheel" \
+  "numpy==1.26.0" "polars==1.28.1" "pyarrow==15.0.0"
+uv pip check --python .venv-wheel-floor/bin/python
+.venv-wheel-floor/bin/python -VV
+uv pip show --python .venv-wheel-floor/bin/python numpy polars pyarrow
+.venv-wheel-floor/bin/python -I "$checkout/scripts/release/smoke_wheel.py" \
+  --dist-name pyopenquant --version "$expected_version" --abi3
+```
+
+Use a new path if that environment already exists. Confirm the printed Python
+and dependency versions match the test matrix before scoring the result. Then
+save the following as `wheel_floor_bars.py` outside the checkout and run it with
+`.venv-wheel-floor/bin/python -I wheel_floor_bars.py`. This adds a specific
+call to the public Python bars wrapper, from Polars input through the native
+bar builder and back to Polars output. The wrapper passes lists to the native
+builder, so this does not separately test direct DataFrame interchange.
+
+```python
+import polars as pl
+from openquant.bars import build_tick_bars
+
+ticks = pl.DataFrame({
+    "ts": ["2025-01-02T14:30:01", "2025-01-02T14:30:02"],
+    "symbol": ["SYNTH", "SYNTH"],
+    "open": [10.0, 11.0],
+    "high": [10.0, 11.0],
+    "low": [10.0, 11.0],
+    "close": [10.0, 11.0],
+    "volume": [2.0, 3.0],
+})
+bars = build_tick_bars(ticks, ticks_per_bar=2)
+observed = bars.select("symbol", "n_obs", "open", "close", "volume", "dollar_value").rows()
+expected = [("SYNTH", 2, 10.0, 11.0, 5.0, 53.0)]
+if observed != expected:
+    raise RuntimeError(f"tick bars: expected {expected}, got {observed}")
+print("packaged tick-bar smoke passed")
+```
+
+The two timestamps are intentionally distinct. This checks a documented OHLCV
+adapter, not [same-timestamp raw trades](/workflows/point-in-time-data/#replay-a-pinned-raw-trade-archive).
+Keep the wheel hash, resolved versions and both smoke results together. A
+failure at install or runtime is evidence for that exact combination, separate
+from the default-dependency result. A pass covers only the exercised path on
+that interpreter and platform, not every supported dependency or platform.
 
 ## Smoke test the real surface
 
