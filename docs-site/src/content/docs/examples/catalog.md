@@ -2,7 +2,7 @@
 title: Examples Catalog
 description: Runnable examples that ship in this repository, and what each one demonstrates.
 status: authored
-last_authored: '2026-12-05'
+last_authored: '2026-12-07'
 audience:
   - quant-dev
   - platform-engineering
@@ -366,6 +366,7 @@ then pick a small question:
 | Question | Start with | Evidence to inspect |
 |---|---|---|
 | When does a fixed cost change an optimal inventory path? | [Combinatorial optimization](/modules/combinatorial-optimization/#a-fixed-cost-changes-the-path) | Compare the illustrated three paths and check a heuristic against the exact small-instance result. |
+| How can offsetting carry change the next rebalance numerically? | [ETF NAV cancellation](/modules/etf-trick/#why-offsetting-pl-can-erase-the-starting-dollar) | Compare sequential summation with the basket's NAV and assert the next bar's position sizing. The inputs are synthetic, not market returns. |
 | How does rolling a futures contract change earlier prices? | [ETF trick and roll adjustment](/modules/etf-trick/#rolling-one-contract) | Run the basket and roll example and compare both printed sequences. A continuous price series is not a return or a fill model. |
 | How can a fitted response depend on a feature or an interaction? | [Model fingerprint](/modules/fingerprint/#on-a-model-whose-answer-is-known) | Use a known response to distinguish the fitted line, centered nonlinear effect, and interaction residual. |
 | What does equal work mean when task sizes differ? | [HPC partitioning](/modules/hpc-parallel/#equal-atoms-or-equal-work) | Compare partition workloads rather than assuming equal row counts imply equal work or faster execution. |
