@@ -21,8 +21,9 @@ nonempty half-open sequence interval, and an inclusive capture ordinal cutoff.
 Strictly increasing datagram ordinals are validated across supplied records;
 payloads above the cutoff are not parsed or hashed. The report lists visible
 messages in **sequence order**, missing intervals, earliest observed receipt
-ordinal and within-packet offset, exact in-window duplicates, and visible
-control markers. Conflicting body bytes at the same in-window sequence fail,
+ordinal and within-packet offset, exact in-window duplicates, the greatest
+next sequence advertised by a visible control, and the observed end position
+when present. Conflicting body bytes at the same in-window sequence fail,
 even if the trade decoder projects them to equal fields. A heartbeat is
 advisory; an observed end rules out a window requiring later sequences.
 A later datagram can recover an earlier sequence, but never retroactively
