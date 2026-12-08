@@ -2,7 +2,7 @@
 title: Agent guide
 description: Entry points, canonical sources and verification steps for agents using or changing OpenQuant.
 status: authored
-last_authored: '2026-12-05'
+last_authored: '2026-12-08'
 audience:
   - coding-agent
   - platform-engineering
@@ -263,6 +263,9 @@ Its runnable Python fences and displayed output are covered by
    [offline replay](/workflows/point-in-time-data/#replay-a-pinned-raw-trade-archive)
    checks tied prints and exact totals, but does not check historical delivery or
    native builder parity.
+   For known packet framing, the [two-cut receive-window check](/workflows/point-in-time-data/#check-a-packet-window-at-two-receive-cuts)
+   is a separate transport diagnostic. Retain the first receipt coordinate and
+   never backfill the earlier cut from a completed later window.
 3. Keep a continuous symbol history together, or record the intended reset rule.
    A batch-size optimization that splits a symbol can change behavior. Verify
    equivalence against one continuous pass, including any state carried between batches. Equal time-bar counts can conceal different
