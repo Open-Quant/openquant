@@ -401,6 +401,24 @@ BENCH_DESCRIPTIONS = {
         "`sampling::get_ind_mat_average_uniqueness` on the indicator matrix of the same 300 "
         "labels over 1,000 bars"
     ),
+    "etf_trick_series_8_constant": (
+        "`EtfTrick::get_etf_series` on 4,096 synthetic bars, 8 assets with constant allocations"
+    ),
+    "etf_trick_series_128_periodic": (
+        "`EtfTrick::get_etf_series` on 4,096 synthetic bars, 128 assets with periodic allocation changes"
+    ),
+    "etf_trick_series_512_periodic": (
+        "`EtfTrick::get_etf_series` on 4,096 synthetic bars, 512 assets with periodic allocation changes"
+    ),
+    "etf_trick_exact_replay_128_early": (
+        "`EtfTrick::get_etf_series` on a 4-bar, 128-asset fixture with intermediate overflow "
+        "near the start of the asset reduction, forcing exact replay (64 independent full "
+        "series calls per timed iteration)"
+    ),
+    "etf_trick_exact_replay_128_late": (
+        "`EtfTrick::get_etf_series` on the same 4-bar, 128-asset fixture with overflow near "
+        "the end of the asset reduction (64 independent full series calls per timed iteration)"
+    ),
     "synthetic_ticker_ewma_100k": "`util::fast_ewma::ewma`, window 64, on 100,000 prices",
     "synthetic_ticker_risk_metrics_var_es_cdar": (
         "`RiskMetrics` value at risk, expected shortfall and conditional drawdown at risk "

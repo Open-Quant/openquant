@@ -61,3 +61,37 @@ fn mixed_sign_overflow_is_not_terminal_when_the_final_nav_is_finite() {
     .unwrap();
     assert_eq!(result[1].1, 1.);
 }
+
+#[test]
+fn exact_replay_preserves_nav_before_and_after_a_wide_zero_prefix() {
+    const WIDTH: usize = 128;
+    let table = |values: Vec<[f64; WIDTH]>| Table {
+        index: (0..values.len()).map(|i| i.to_string()).collect(),
+        columns: (0..WIDTH).map(|i| i.to_string()).collect(),
+        values: values.into_iter().map(|row| row.to_vec()).collect(),
+    };
+    let price = table(vec![[1.0 / WIDTH as f64; WIDTH]; 4]);
+    let allocations = table(vec![[1.0; WIDTH]; 4]);
+    let small = 2.0_f64.powi(-54);
+    let tiny = 2.0_f64.powi(-108);
+    // Both pairs cancel exactly with unit holdings. Move each trigger near either
+    // end to cover both short and long prefixes before the reducer restarts.
+    for terms in [[f64::MAX, f64::MAX, -f64::MAX, -f64::MAX], [small, tiny, -small, -tiny]] {
+        for offset in [0, WIDTH - terms.len()] {
+            let mut carry = vec![[0.0; WIDTH]; 4];
+            carry[2][offset..offset + terms.len()].copy_from_slice(&terms);
+            let etf = EtfTrick::from_tables(
+                price.clone(),
+                price.clone(),
+                allocations.clone(),
+                table(carry),
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                etf.get_etf_series(100).unwrap(),
+                vec![("1".into(), 1.0), ("2".into(), 1.0)]
+            );
+        }
+    }
+}
