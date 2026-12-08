@@ -35,6 +35,14 @@ class CorrectionCostLab(unittest.TestCase):
                 result = reconstruct(pair, cut)
                 self.assertEqual((result.status, result.reference_cents), ("unknown", None))
 
+    def test_malformed_scope_never_yields_a_price_or_throws(self):
+        for scope in ("ABCDE", None, 12345, list(SCOPE), b"ABCDE", ("session", "C", "X", "SYNTH", " ")):
+            for cut in (10, 30):
+                with self.subTest(scope=scope, cut=cut):
+                    result = reconstruct((replace(CORRECTED, scope=scope), replace(ORIGINAL, scope=scope)), cut)
+                    self.assertEqual((result.status, result.reference_cents), ("unknown", None))
+        self.assertEqual(reconstruct((CORRECTED, ORIGINAL), 10).reference_cents, 100_00)
+
     def test_invalid_numeric_types_fail_explicitly(self):
         for row in (replace(CORRECTED, price_cents=True), replace(CORRECTED, price_cents=0),
                     replace(CORRECTED, tick=-1), replace(CORRECTED, tick=0.5)):

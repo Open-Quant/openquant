@@ -35,7 +35,8 @@ def reconstruct(rows: tuple[Row, ...], cut: int) -> Reference:
     for row in rows:
         _integer(row.tick, 0)
         _integer(row.price_cents, 1)
-        if len(row.scope) != 5 or not all(isinstance(part, str) and part.strip() for part in row.scope):
+        if (not isinstance(row.scope, tuple) or len(row.scope) != 5
+                or not all(isinstance(part, str) and part.strip() for part in row.scope)):
             return Reference("unknown")
     first, second = sorted(rows, key=lambda row: row.tick)
     if (first.indicator, second.indicator) != ("01", "12"):
