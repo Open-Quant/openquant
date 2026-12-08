@@ -261,3 +261,17 @@ fn cluster_weights_survive_overflow_of_finite_reciprocal_sum() {
         }
     }
 }
+
+#[test]
+fn overflowing_variance_sum_keeps_representable_tiny_child_weight() {
+    let names = ["a", "b"].map(String::from);
+    let tiny = 1e292 / f64::MAX;
+    for (a, b, small_index) in [(1e292, f64::MAX, 1), (f64::MAX, 1e292, 0)] {
+        assert!((a + b).is_infinite());
+        let cov = DMatrix::from_row_slice(2, 2, &[a, 0.0, 0.0, b]);
+        let mut model = HierarchicalRiskParity::new();
+        model.allocate(&names, None, None, Some(&cov), None, false).unwrap();
+        assert!((model.weights[small_index] / tiny - 1.0).abs() < 1e-12, "{:?}", model.weights);
+        assert_eq!(model.weights.iter().sum::<f64>(), 1.0);
+    }
+}

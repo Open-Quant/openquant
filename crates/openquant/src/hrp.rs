@@ -414,20 +414,23 @@ fn recursive_bisection_min_var(
             // No absolute epsilon in the denominator: it would make the split depend on the
             // covariance's scale. Both variances zero splits evenly.
             let total = lv + rv;
-            let a = if total == 0.0 {
-                0.5
+            let (left_share, right_share) = if total == 0.0 {
+                (0.5, 0.5)
             } else if total.is_infinite() && lv.is_finite() && rv.is_finite() {
                 let scale = lv.max(rv);
-                let (left, right) = (lv / scale, rv / scale);
-                right / (left + right)
+                let (left_risk, right_risk) = (lv / scale, rv / scale);
+                let scaled_total = left_risk + right_risk;
+                // Compute both shares: subtracting a rounded 1 would erase a small weight.
+                (right_risk / scaled_total, left_risk / scaled_total)
             } else {
-                1.0 - lv / total
+                let left_share = 1.0 - lv / total;
+                (left_share, 1.0 - left_share)
             };
             for &idx in left {
-                weights[idx] *= a;
+                weights[idx] *= left_share;
             }
             for &idx in right {
-                weights[idx] *= 1.0 - a;
+                weights[idx] *= right_share;
             }
         }
         clustered = split;

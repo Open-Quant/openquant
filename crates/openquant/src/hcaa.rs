@@ -752,26 +752,41 @@ struct MetricInputs<'a> {
     confidence_level: f64,
 }
 
-fn minimum_variance_split(left: f64, right: f64) -> f64 {
+fn scaled_shares(left: f64, right: f64) -> (f64, f64) {
+    let scale = left.max(right);
+    let (left, right) = (left / scale, right / scale);
+    let total = left + right;
+    // Compute both shares: subtracting a rounded 1 would erase a small weight.
+    (left / total, right / total)
+}
+
+fn complement_shares(left: f64) -> (f64, f64) {
+    // No absolute epsilon: it would make splits depend on scale. Two zero risks
+    // produce 0 / 0 and retain the equal allocation.
+    let left = if left.is_finite() { left.clamp(0.0, 1.0) } else { 0.5 };
+    (left, 1.0 - left)
+}
+
+fn minimum_variance_split(left: f64, right: f64) -> (f64, f64) {
     let total = left + right;
     if total.is_infinite() && left.is_finite() && right.is_finite() {
-        // For finite non-negative variances the ratio remains representable
-        // even when the unscaled sum is not.
-        let scale = left.max(right);
-        let left = left / scale;
-        let right = right / scale;
-        right / (left + right)
+        // A child receives the share proportional to its sibling's variance.
+        scaled_shares(right, left)
     } else {
-        1.0 - left / total
+        complement_shares(1.0 - left / total)
     }
 }
 
-/// The share of a node's weight that goes to its left child.
-fn split_factor(left: &[usize], right: &[usize], m: &MetricInputs) -> Result<f64, HcaaError> {
+/// The shares of a node's weight that go to its left and right children.
+fn split_shares(
+    left: &[usize],
+    right: &[usize],
+    m: &MetricInputs,
+) -> Result<(f64, f64), HcaaError> {
     let left_var = cluster_variance(m.cov, left)?;
     let right_var = cluster_variance(m.cov, right)?;
     let alloc_factor = match m.metric {
-        "minimum_variance" => minimum_variance_split(left_var, right_var),
+        "minimum_variance" => return Ok(minimum_variance_split(left_var, right_var)),
         "minimum_standard_deviation" => {
             let left_sd = left_var.sqrt();
             let right_sd = right_var.sqrt();
@@ -785,15 +800,12 @@ fn split_factor(left: &[usize], right: &[usize], m: &MetricInputs) -> Result<f64
             let total = left_sr + right_sr;
             if left_sr >= 0.0 && right_sr >= 0.0 && total > 0.0 {
                 if total.is_infinite() && left_sr.is_finite() && right_sr.is_finite() {
-                    // An overflowing sum of finite positive scores still has a finite ratio.
-                    let scale = left_sr.max(right_sr);
-                    let (left, right) = (left_sr / scale, right_sr / scale);
-                    left / (left + right)
+                    return Ok(scaled_shares(left_sr, right_sr));
                 } else {
                     left_sr / total
                 }
             } else {
-                minimum_variance_split(left_var, right_var)
+                return Ok(minimum_variance_split(left_var, right_var));
             }
         }
         "expected_shortfall" => {
@@ -810,9 +822,7 @@ fn split_factor(left: &[usize], right: &[usize], m: &MetricInputs) -> Result<f64
         }
         _ => 0.5,
     };
-    // No absolute epsilon in the denominators above: it would make the split depend on the
-    // scale of the returns. Two zero risks give 0 / 0, which splits evenly here.
-    Ok(if alloc_factor.is_finite() { alloc_factor.clamp(0.0, 1.0) } else { 0.5 })
+    Ok(complement_shares(alloc_factor))
 }
 
 /// Hand `weight` down the dendrogram from `node`. The top `num_clusters - 1` merges are split
@@ -835,18 +845,26 @@ fn allocate_down_tree(
     let row = node - n_assets;
     if row + num_clusters >= n_assets {
         let [left, right] = children[row];
-        let alpha = split_factor(
+        let (left_share, right_share) = split_shares(
             &quasi_diagonalization(n_assets, children, left),
             &quasi_diagonalization(n_assets, children, right),
             m,
         )?;
-        allocate_down_tree(children, n_assets, num_clusters, left, weight * alpha, m, weights)?;
+        allocate_down_tree(
+            children,
+            n_assets,
+            num_clusters,
+            left,
+            weight * left_share,
+            m,
+            weights,
+        )?;
         return allocate_down_tree(
             children,
             n_assets,
             num_clusters,
             right,
-            weight * (1.0 - alpha),
+            weight * right_share,
             m,
             weights,
         );

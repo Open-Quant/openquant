@@ -475,3 +475,61 @@ fn positive_sharpe_split_preserves_ratio_when_sum_overflows() {
         }
     }
 }
+
+#[test]
+fn overflowing_sharpe_sum_keeps_representable_tiny_child_weight() {
+    let names = ["a", "b"].map(String::from);
+    let cov = DMatrix::identity(2, 2);
+    let tiny = 1e292 / f64::MAX;
+    for (a, b, small_index) in [(f64::MAX, 1e292, 1), (1e292, f64::MAX, 0)] {
+        assert!((a + b).is_infinite());
+        let mut model = HierarchicalClusteringAssetAllocation::default();
+        model
+            .allocate(
+                &names,
+                None,
+                None,
+                Some(&cov),
+                Some(&[a, b]),
+                "sharpe_ratio",
+                0.05,
+                None,
+                None,
+            )
+            .unwrap();
+        assert!((model.weights[small_index] / tiny - 1.0).abs() < 1e-12, "{:?}", model.weights);
+        assert_eq!(model.weights.iter().sum::<f64>(), 1.0);
+    }
+}
+
+#[test]
+fn overflowing_minimum_variance_sum_keeps_representable_tiny_child_weight() {
+    let names = ["a", "b"].map(String::from);
+    let tiny = 1e292 / f64::MAX;
+    for (a, b, small_index) in [(1e292, f64::MAX, 1), (f64::MAX, 1e292, 0)] {
+        assert!((a + b).is_infinite());
+        let cov = DMatrix::from_row_slice(2, 2, &[a, 0.0, 0.0, b]);
+        for metric in ["minimum_variance", "sharpe_ratio"] {
+            let mut model = HierarchicalClusteringAssetAllocation::default();
+            model
+                .allocate(
+                    &names,
+                    None,
+                    None,
+                    Some(&cov),
+                    Some(&[-1.0, -1.0]),
+                    metric,
+                    0.05,
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert!(
+                (model.weights[small_index] / tiny - 1.0).abs() < 1e-12,
+                "{metric}: {:?}",
+                model.weights
+            );
+            assert_eq!(model.weights.iter().sum::<f64>(), 1.0);
+        }
+    }
+}
