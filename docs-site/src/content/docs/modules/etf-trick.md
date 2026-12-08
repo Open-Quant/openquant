@@ -2,7 +2,7 @@
 title: "etf_trick"
 description: "Turn a rebalanced basket of futures, or a single rolled contract, into one continuous series whose changes are achievable PnL."
 status: authored
-last_authored: '2026-12-04'
+last_authored: '2026-12-07'
 audience:
   - quant-dev
   - platform-engineering
@@ -119,6 +119,57 @@ sizing a position there would need an open that has not happened. The row index 
 mlfinlab's output. The values do not: mlfinlab, and earlier versions of this crate, sized
 the holdings that earn bar $t$ from bar $t$'s allocation and bar $t+1$'s open, one bar
 later than §2.4.1.
+
+## Why offsetting P&L can erase the starting dollar
+
+Floating-point addition rounds after each operation. If a bar opens at NAV 1 and
+two holdings contribute $+2^{54}$ and $-2^{54}$, its mathematical closing NAV
+is still 1. Adding the contributions one at a time to the opening NAV rounds
+away the first dollar and gives 0 instead. The error also changes how the
+next position is sized if the strategy rebalances at this close.
+
+This synthetic example keeps prices fixed at 0.5 and starts with equal weights.
+At NAV 1 this gives one unit of each asset. Opposite carry entries cancel on row
+2, when the allocation changes from equal weight to the first asset alone.
+That next position holds two units, so a carry credit of 0.25 per unit produces
+a final NAV of 1.5.
+
+```rust
+use openquant::etf_trick::{EtfTrick, Table};
+
+let table = |rows: [[f64; 2]; 5]| Table {
+    index: (0..rows.len()).map(|i| format!("bar_{i}")).collect(),
+    columns: vec!["A".into(), "B".into()],
+    values: rows.into_iter().map(|row| row.to_vec()).collect(),
+};
+let price = table([[0.5; 2]; 5]);
+let alloc = table([[1., 1.], [1., 1.], [1., 0.], [1., 0.], [1., 0.]]);
+
+let huge = 2.0_f64.powi(54);
+let sequential = (1.0 + huge) - huge;
+assert_eq!(sequential, 0.0);
+
+for pair in [[huge, -huge], [-huge, huge]] {
+    let carry = table([[0., 0.], [0., 0.], pair, [0.25, 0.], [0., 0.]]);
+    let series = EtfTrick::from_tables(
+        price.clone(), price.clone(), alloc.clone(), carry, None,
+    )?
+    .get_etf_series(100)?;
+    let nav: Vec<_> = series.into_iter().map(|(_, value)| value).collect();
+    assert_eq!(nav, [1.0, 1.0, 1.5]);
+}
+```
+
+OpenQuant rounds the opening NAV and the bar's **already computed** finite
+contributions together. This prevents losing a representable residual to
+same-bar cancellation or intermediate overflow in that sum. A separately
+rounded P&L subtotal is not equivalent: at opening NAV $2^{54}$, rounding
+$1-2^{54}$ on its own loses the 1 before it can cancel the opening NAV.
+The summation cannot repair rounding or overflow that already happened when
+computing an individual holding or contribution. It also cannot keep a truly
+overflowing rounded NAV finite or make NaN or infinite inputs valid. The
+`etf_nav_sum` tests exercise cancellation, downstream sizing, the rounded
+subtotal case, and intermediate overflow.
 
 ## Rolling one contract
 
