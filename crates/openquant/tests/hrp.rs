@@ -192,3 +192,72 @@ fn reference_leaf_order() -> Vec<usize> {
         .map(|v| v.as_u64().unwrap() as usize)
         .collect()
 }
+
+#[test]
+fn extreme_finite_covariance_preserves_two_asset_risk_ratio() {
+    let names = ["a", "b"].map(String::from);
+    for (a, b, expected) in
+        [(1.0, 4.0, 0.8), (1e308, 9e307, 9.0 / 19.0), (9e307, 1e308, 10.0 / 19.0)]
+    {
+        let cov = DMatrix::from_row_slice(2, 2, &[a, 0.0, 0.0, b]);
+        let mut model = HierarchicalRiskParity::new();
+        model.allocate(&names, None, None, Some(&cov), None, false).unwrap();
+        for (actual, reference) in model.weights.iter().zip([expected, 1.0 - expected]) {
+            assert!((actual - reference).abs() < 1e-12, "{a:e}, {b:e}: {:?}", model.weights);
+        }
+    }
+}
+
+#[test]
+fn tiny_finite_covariance_preserves_inverse_variance_normalization() {
+    let names = ["a", "b"].map(String::from);
+    for (a, b, expected) in [
+        (1e-308, 1.1e-308, 11.0 / 21.0),
+        (1e-310, 4e-310, 0.8), // individual reciprocals overflow
+        (4e-310, 1e-310, 0.2),
+    ] {
+        let cov = DMatrix::from_row_slice(2, 2, &[a, 0.0, 0.0, b]);
+        let mut model = HierarchicalRiskParity::new();
+        model.allocate(&names, None, None, Some(&cov), None, false).unwrap();
+        for (actual, reference) in model.weights.iter().zip([expected, 1.0 - expected]) {
+            assert!((actual - reference).abs() < 1e-12, "{a:e}, {b:e}: {:?}", model.weights);
+        }
+    }
+}
+
+#[test]
+fn cluster_weights_survive_overflow_of_finite_reciprocal_sum() {
+    let names = ["a", "b", "c", "d"].map(String::from);
+    for scale in [1.0, 1e-308] {
+        let cov = DMatrix::from_row_slice(
+            4,
+            4,
+            &[
+                scale,
+                0.5 * scale,
+                0.0,
+                0.0,
+                0.5 * scale,
+                scale,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                scale,
+                0.25 * scale,
+                0.0,
+                0.0,
+                0.25 * scale,
+                scale,
+            ],
+        );
+        let mut model = HierarchicalRiskParity::new();
+        model.allocate(&names, None, None, Some(&cov), None, false).unwrap();
+        // Pair variances are 3/4 and 5/8 of scale. Each pair splits its allocation equally.
+        for (actual, reference) in
+            model.weights.iter().zip([5.0 / 22.0, 5.0 / 22.0, 3.0 / 11.0, 3.0 / 11.0])
+        {
+            assert!((actual - reference).abs() < 1e-12, "{scale:e}: {:?}", model.weights);
+        }
+    }
+}

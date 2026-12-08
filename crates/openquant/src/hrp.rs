@@ -359,7 +359,16 @@ fn inverse_variance_weights(cov: &DMatrix<f64>, indices: &[usize]) -> Result<Vec
         }
         inv_diag.push(1.0 / v);
     }
-    let sum: f64 = inv_diag.iter().sum();
+    let mut sum: f64 = inv_diag.iter().sum();
+    if sum.is_infinite() && indices.iter().all(|&i| cov[(i, i)].is_finite()) {
+        // The normalized weights do not depend on the common scale. This keeps
+        // each reciprocal term at most one when individual terms or their sum overflow.
+        let min_var = indices.iter().map(|&i| cov[(i, i)]).fold(f64::INFINITY, f64::min);
+        for (inv, &i) in inv_diag.iter_mut().zip(indices) {
+            *inv = min_var / cov[(i, i)];
+        }
+        sum = inv_diag.iter().sum();
+    }
     if sum <= 0.0 {
         return Err(HrpError::NoData);
     }
@@ -405,7 +414,15 @@ fn recursive_bisection_min_var(
             // No absolute epsilon in the denominator: it would make the split depend on the
             // covariance's scale. Both variances zero splits evenly.
             let total = lv + rv;
-            let a = if total == 0.0 { 0.5 } else { 1.0 - lv / total };
+            let a = if total == 0.0 {
+                0.5
+            } else if total.is_infinite() && lv.is_finite() && rv.is_finite() {
+                let scale = lv.max(rv);
+                let (left, right) = (lv / scale, rv / scale);
+                right / (left + right)
+            } else {
+                1.0 - lv / total
+            };
             for &idx in left {
                 weights[idx] *= a;
             }

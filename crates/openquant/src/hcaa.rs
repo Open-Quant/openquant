@@ -782,8 +782,16 @@ fn split_factor(left: &[usize], right: &[usize], m: &MetricInputs) -> Result<f64
             let right_sr = cluster_sharpe(m.expected, m.cov, right)?;
             // The share is only meaningful with no negative Sharpe ratio: two negatives
             // give a ratio in [0, 1] that favours the worse side (#185).
-            if left_sr >= 0.0 && right_sr >= 0.0 && left_sr + right_sr > 0.0 {
-                left_sr / (left_sr + right_sr)
+            let total = left_sr + right_sr;
+            if left_sr >= 0.0 && right_sr >= 0.0 && total > 0.0 {
+                if total.is_infinite() && left_sr.is_finite() && right_sr.is_finite() {
+                    // An overflowing sum of finite positive scores still has a finite ratio.
+                    let scale = left_sr.max(right_sr);
+                    let (left, right) = (left_sr / scale, right_sr / scale);
+                    left / (left + right)
+                } else {
+                    left_sr / total
+                }
             } else {
                 minimum_variance_split(left_var, right_var)
             }
