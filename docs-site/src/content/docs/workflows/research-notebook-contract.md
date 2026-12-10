@@ -2,7 +2,7 @@
 title: Notebook contract
 description: The sections, reproducibility footer and committed-output rules every notebook under notebooks/python/ follows, what `just notebooks-lint` checks, and how a runbook differs from an API tour.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-10'
 audience:
   - quant-dev
   - platform-engineering
@@ -136,6 +136,56 @@ This example demonstrates bookkeeping, not a rule to pool unrelated datasets int
 Define the comparison population and preserve all attempted configurations before selection.
 The existing runbooks' keys cover their stated grids; when adapting a notebook, inspect its
 actual `record(...)` call before relying on a persistent registry to track new choices.
+
+### Collect parallel runs through one writer
+
+Parallel workers can compute results independently, but should return their configuration and
+per-period returns to **one collector** that calls `record` sequentially. Atomic file replacement
+prevents partial JSON, not lost updates between concurrent writers. Record each attempted
+configuration before choosing a winner. Keep a separate record of failed runs and of duplicate
+attempts you need to audit: the registry stores one set of summary moments per configuration,
+not an append-only attempt log or the original returns.
+
+This synthetic example delivers two completed worker results in reverse order. The collector
+retains both configurations; a reader that opened the file before the writes must reload before
+using its counts.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from openquant.evaluation import TrialRegistry
+
+with TemporaryDirectory() as directory:
+    path = Path(directory) / "trials.json"
+    collector = TrialRegistry(path)
+    reader = TrialRegistry(path)
+    context = {"data_revision": "synthetic-A", "frequency": "daily", "cost_bps": 5}
+    completed = [
+        ({**context, "lookback": 10}, [0.01, -0.01, 0.02]),
+        ({**context, "lookback": 20}, [0.00, 0.00, 0.00]),
+    ]
+    for config, returns in reversed(completed):
+        collector.record(config, returns)
+    print("reader before reload:", reader.n_trials)
+    reader.reload()
+    print("reader after reload:", reader.n_trials)
+    print("recorded lookbacks:", sorted(trial.config["lookback"] for trial in reader.trials))
+    print("zero-return trial kept:", any(
+        trial.config["lookback"] == 20 and trial.sharpe == 0.0 for trial in reader.trials
+    ))
+```
+
+```text
+reader before reload: 0
+reader after reload: 2
+recorded lookbacks: [10, 20]
+zero-return trial kept: True
+```
+
+A zero-return configuration still counts as attempted. Its stored Sharpe of zero is a
+bookkeeping placeholder, not a measured Sharpe. Report failed or missing configurations
+separately before interpreting a score calculated from the successfully recorded results. This
+example checks collection and reload only, not concurrency performance or statistical evidence.
 
 ## Features with memory: a null through the same splits
 
