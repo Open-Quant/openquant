@@ -2,7 +2,7 @@
 title: "evaluation"
 description: "Python research evaluation: probabilistic and deflated Sharpe ratios and minimum track record from a returns series, a trial registry that persists across runs, meta-labeling overlay metrics and the probability of strategy failure."
 status: authored
-last_authored: '2026-11-13'
+last_authored: '2026-12-10'
 audience:
   - quant-dev
   - platform-engineering
@@ -383,7 +383,8 @@ outputs rather than treating validation as a numerical-stability guarantee.
   or construct a new instance. This does not add a lock or protect concurrent writes.
 - **The registry is a file, not a database.** Writes are atomic and each re-reads the file
   first, so sequential runs and separate sessions share one count; two processes recording at
-  the same instant can still lose one write.
+  the same instant can still lose one write. For parallel sweeps, use the
+  [single-writer collection pattern](/workflows/research-notebook-contract/#collect-parallel-runs-through-one-writer).
 - **`meta_label_metrics` reports 0.0 for a ratio with nothing in its denominator** — precision
   when the overlay takes no bets, for example — as scikit-learn does by default.
 
