@@ -44,7 +44,7 @@
 //! # }
 //! ```
 
-use crate::util::exact_product::recover_overflowed_mean;
+use crate::util::exact_product::{recover_overflowed_mean, recover_overflowed_triple_sum};
 use crate::util::stats::{self, QuantileMethod};
 use nalgebra::DMatrix;
 
@@ -75,6 +75,8 @@ impl RiskMetrics {
     /// `covariance` is `n x n` with rows/columns in the same asset order as `weights`; the
     /// result is in the units of the covariance, e.g. per-period variance of returns. Weights
     /// are used as given (not normalised). Empty inputs (`0 x 0` and `[]`) return `Ok(0.0)`.
+    /// If the ordinary calculation overflows on finite inputs, the quadratic form is recomputed
+    /// exactly and rounded once. Finite ordinary results keep the original accumulation order.
     ///
     /// # Errors
     ///
@@ -109,7 +111,13 @@ impl RiskMetrics {
                 total += weights[i] * covariance[(i, j)] * weights[j];
             }
         }
-        Ok(total)
+        if total.is_finite() {
+            return Ok(total);
+        }
+        let terms = weights.iter().enumerate().flat_map(|(i, &left)| {
+            weights.iter().enumerate().map(move |(j, &right)| (left, covariance[(i, j)], right))
+        });
+        Ok(recover_overflowed_triple_sum(terms, total))
     }
 
     /// Historical value at risk: the "higher" `confidence_level`-quantile of `returns`.

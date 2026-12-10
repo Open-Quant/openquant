@@ -293,6 +293,45 @@ pub(crate) fn scaled_return(end: f64, start: f64, side: f64) -> Option<f64> {
     Some(if negative { -magnitude } else { magnitude })
 }
 
+/// Recover a finite-input sum of triple products after the ordinary arithmetic overflowed.
+/// Round only the final signed sum. Nonfinite operands retain the ordinary result.
+#[cold]
+pub(crate) fn recover_overflowed_triple_sum(
+    terms: impl Iterator<Item = (f64, f64, f64)>,
+    ordinary: f64,
+) -> f64 {
+    let mut positive = Big::default();
+    let mut negative = Big::default();
+    for (x, y, z) in terms {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return ordinary;
+        }
+        let (mx, ex) = integer_parts(x);
+        let (my, ey) = integer_parts(y);
+        let (mz, ez) = integer_parts(z);
+        // All products share a 2^-3222 unit. Split a 159-bit mantissa into two
+        // u128 partial products; never multiply all three into a single u128.
+        let pair = mx as u128 * my as u128;
+        let shift = (ex + ey + ez + 3222) as usize;
+        let accumulator = if x.is_sign_negative() ^ y.is_sign_negative() ^ z.is_sign_negative() {
+            &mut negative
+        } else {
+            &mut positive
+        };
+        accumulator.add_product((pair as u64) as u128 * mz as u128, shift);
+        accumulator.add_product((pair >> 64) * mz as u128, shift + 64);
+    }
+    let mut unit_denominator = Big::default();
+    unit_denominator.add_product(1, 3222);
+    if positive.compare(&negative) == Ordering::Less {
+        negative.subtract(&positive);
+        -rounded_ratio(&negative, &unit_denominator)
+    } else {
+        positive.subtract(&negative);
+        rounded_ratio(&positive, &unit_denominator)
+    }
+}
+
 /// Compare `side * (price / start - 1)` with `multiple * target` exactly
 /// for finite operands with positive start/target and nonnegative price.
 /// Multiplying by positive start avoids division; three-factor products use two
