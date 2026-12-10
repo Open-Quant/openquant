@@ -56,6 +56,89 @@ class CostBoundsTest(unittest.TestCase):
                 order = FixedExecution(quantity, fill, fee)
                 self.assertEqual(cost_bounds(self.summary, order, 3, (lo, hi)), (min(costs), max(costs)))
 
+class JointBoundsTests(unittest.TestCase):
+    def setUp(self):
+        from taq_cost_bounds import BenchmarkRef, BenchmarkScenario, joint_cost_bounds
+
+        self.ref = BenchmarkRef
+        self.scenario = BenchmarkScenario
+        self.bounds = joint_cost_bounds
+        self.summary = BenchmarkSummary(2, 5, 10_000, 10_200)
+        self.buy = FixedExecution(100, 10_100, 125)
+        self.sell = FixedExecution(-100, 10_100, 125)
+
+    def test_matched_buy_and_sell_cancel_only_observed_shared_benchmark(self):
+        cut = self.ref("synthetic-archive-a", "print-1", 4)
+        inputs = ((cut, self.buy), (cut, self.sell))
+        for band in (None, (10_000, 10_150)):
+            with self.subTest(band=band):
+                result = self.bounds(inputs, {cut: self.scenario(self.summary, band)})
+                self.assertEqual((result.status, result.interval_cents), ("bounded", (250, 250)))
+        pre_event = self.ref("synthetic-archive-a", "print-1", 1)
+        result = self.bounds(
+            ((pre_event, self.buy), (pre_event, self.sell)),
+            {pre_event: self.scenario(self.summary)},
+        )
+        self.assertEqual((result.status, result.interval_cents), ("no_benchmark", None))
+
+    def test_identity_cut_and_provenance_each_prevent_cancellation(self):
+        first = self.ref("synthetic-archive-a", "print-1", 4)
+        for second in (
+            self.ref("synthetic-archive-b", "print-1", 4),
+            self.ref("synthetic-archive-a", "print-2", 4),
+            self.ref("synthetic-archive-a", "print-1", 3),
+        ):
+            with self.subTest(second=second):
+                evidence = self.scenario(self.summary, (10_000, 10_150))
+                result = self.bounds(((first, self.buy), (second, self.sell)), {first: evidence, second: evidence})
+                self.assertEqual((result.status, result.interval_cents), ("bounded", (-14_750, 15_250)))
+
+    def test_missing_scenario_is_rejected_and_no_band_is_distinct(self):
+        cut = self.ref("synthetic-archive-a", "print-1", 4)
+        with self.assertRaises(ValueError):
+            self.bounds(((cut, self.buy),), {})
+        result = self.bounds(((cut, self.buy),), {cut: self.scenario(self.summary)})
+        self.assertEqual((result.status, result.interval_cents), ("missing_stress_band", None))
+
+    def test_nonzero_net_exposure_matches_cartesian_enumeration(self):
+        from itertools import product
+
+        a = self.ref("synthetic-archive-a", "print-1", 4)
+        b = self.ref("synthetic-archive-a", "print-2", 4)
+        first, second = (10_000, 10_003), (10_001, 10_006)
+        evidence = {a: self.scenario(self.summary, first), b: self.scenario(self.summary, second)}
+        cases = 0
+        for q, r, s in product((-5, -2, 2, 5), repeat=3):
+            for p, f in product((10_000, 10_003, 10_006), (0, 3, 17)):
+                orders = ((a, FixedExecution(q, p, f)), (a, FixedExecution(r, p + 2, 4)),
+                          (b, FixedExecution(s, p + 1, 1)))
+                oracle = [
+                    q * (p - x) + f + r * (p + 2 - x) + 4 + s * (p + 1 - y) + 1
+                    for x, y in product(range(first[0], first[1] + 1), range(second[0], second[1] + 1))
+                ]
+                result = self.bounds(orders, evidence)
+                self.assertEqual((result.status, result.interval_cents), ("bounded", (min(oracle), max(oracle))))
+                self.assertEqual(result, self.bounds(tuple(reversed(orders)), evidence))
+                cases += 1
+        self.assertEqual(cases, 576)
+
+    def test_first_and_final_prices_are_known_without_an_interior_band(self):
+        for tick, benchmark in ((2, 10_000), (5, 10_200), (9, 10_200)):
+            with self.subTest(tick=tick):
+                cut = self.ref("synthetic-archive-a", "print-1", tick)
+                result = self.bounds(((cut, self.buy),), {cut: self.scenario(self.summary)})
+                self.assertEqual(result.interval_cents, (self.buy.cost(benchmark),) * 2)
+
+    def test_invalid_identity_band_and_empty_batch_are_rejected(self):
+        for fields in (("", "x", 2), ("a", "x", True), ("a", "x", -1), ("a", " ", 3)):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                self.ref(*fields)
+        for band in ((0, 10_150), (1, False), (2, 1), [2, 3]):
+            with self.subTest(band=band), self.assertRaises(ValueError):
+                self.scenario(self.summary, band)
+        with self.assertRaises(ValueError):
+            self.bounds((), {})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,9 @@ Run: python experiments/taq_cost_bounds.py
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -76,24 +78,100 @@ def cost_bounds(
     """
     if type(cut_tick) is not int or cut_tick < 0:
         raise ValueError("nonnegative integer cut tick required")
-    band = interior_stress_band_cents
-    if band is not None and (
-        type(band) is not tuple
-        or len(band) != 2
-        or any(type(x) is not int for x in band)
-        or not 0 < band[0] <= band[1]
-    ):
-        raise ValueError("a positive ordered integer price band is required")
+    scenario = BenchmarkScenario(summary, interior_stress_band_cents)
     if cut_tick < summary.first_tick:
         return None
-    if cut_tick == summary.first_tick:
-        band = (summary.first_price_cents,) * 2
-    elif cut_tick >= summary.final_tick:
-        band = (summary.final_price_cents,) * 2
+    band = scenario.price_band(cut_tick)
     if band is None:
         return None
     a, b = (order.cost(price) for price in band)
     return min(a, b), max(a, b)
+
+
+@dataclass(frozen=True)
+class BenchmarkRef:
+    """Identity of one synthetic price variable, not a verified provider receipt."""
+
+    source_snapshot: str
+    benchmark_id: str
+    cut_tick: int
+
+    def __post_init__(self):
+        if (
+            any(type(x) is not str or not x.strip() for x in (self.source_snapshot, self.benchmark_id))
+            or type(self.cut_tick) is not int
+            or self.cut_tick < 0
+        ):
+            raise ValueError("nonempty source snapshot and benchmark ID, nonnegative integer cut required")
+
+
+@dataclass(frozen=True)
+class BenchmarkScenario:
+    summary: BenchmarkSummary
+    interior_stress_band_cents: tuple[int, int] | None = None
+
+    def __post_init__(self):
+        band = self.interior_stress_band_cents
+        if band is not None and (
+            type(band) is not tuple
+            or len(band) != 2
+            or any(type(x) is not int for x in band)
+            or not 0 < band[0] <= band[1]
+        ):
+            raise ValueError("a positive ordered integer price band is required")
+
+    def price_band(self, cut_tick: int) -> tuple[int, int] | None:
+        if cut_tick < self.summary.first_tick:
+            return None
+        if cut_tick == self.summary.first_tick:
+            return (self.summary.first_price_cents,) * 2
+        if cut_tick >= self.summary.final_tick:
+            return (self.summary.final_price_cents,) * 2
+        return self.interior_stress_band_cents
+
+
+@dataclass(frozen=True)
+class JointBounds:
+    status: Literal["bounded", "no_benchmark", "missing_stress_band"]
+    interval_cents: tuple[int, int] | None = None
+
+
+def joint_cost_bounds(
+    executions: Iterable[tuple[BenchmarkRef, FixedExecution]],
+    scenarios: Mapping[BenchmarkRef, BenchmarkScenario],
+) -> JointBounds:
+    """Exact extrema over a Cartesian product of modeled price domains.
+
+    Only identical caller-asserted snapshot/benchmark/cut references share a
+    price. Endpoints do not authenticate those references. Distinct references
+    have no additional coupling constraints in this lab, even across two cuts
+    of one print. With real cross-reference constraints this envelope need not
+    be tight. A nonexistent benchmark is not a cancellable unknown price.
+    Cents and signed quantities are integers, without intermediate rounding.
+    """
+    constant = 0
+    net_shares: dict[BenchmarkRef, int] = {}
+    for ref, order in executions:
+        constant += order.signed_shares * order.fill_price_cents + order.fee_cents
+        net_shares[ref] = net_shares.get(ref, 0) + order.signed_shares
+    if not net_shares:
+        raise ValueError("at least one execution required")
+    if not net_shares.keys() <= scenarios.keys():
+        raise ValueError("benchmark scenario missing for a referenced benchmark")
+    if any(ref.cut_tick < scenarios[ref].summary.first_tick for ref in net_shares):
+        return JointBounds("no_benchmark")
+
+    lower = upper = constant
+    for ref, quantity in net_shares.items():
+        if quantity == 0:
+            continue  # Price exists in the model, but its value cannot affect the total.
+        band = scenarios[ref].price_band(ref.cut_tick)
+        if band is None:
+            return JointBounds("missing_stress_band")
+        a, b = (-quantity * price for price in band)
+        lower += min(a, b)
+        upper += max(a, b)
+    return JointBounds("bounded", (lower, upper))
 
 
 def demo() -> dict[str, object]:
@@ -103,7 +181,17 @@ def demo() -> dict[str, object]:
     band = (10_000, 10_150)
     # Both synthetic histories emit the same endpoint-only summary.
     paths = ((10_000, 10_000, 10_000, 10_200), (10_000, 10_150, 10_150, 10_200))
+    buy, sell = order, FixedExecution(-100, 10_100, 125)
+    shared = BenchmarkRef("synthetic-v1", "print-1", cut)
+    separate = BenchmarkRef("synthetic-v1", "print-2", cut)
+    scenario = BenchmarkScenario(summary, band)
     return {
+        "joint_shared_without_band": asdict(joint_cost_bounds(
+            ((shared, buy), (shared, sell)), {shared: BenchmarkScenario(summary)},
+        )),
+        "joint_distinct_with_explicit_bands": asdict(joint_cost_bounds(
+            ((shared, buy), (separate, sell)), {shared: scenario, separate: scenario},
+        )),
         "mode": "synthetic; no receiver availability or market outcome",
         "endpoint_summary": asdict(summary),
         "fixed_execution": asdict(order),
