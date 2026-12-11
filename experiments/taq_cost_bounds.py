@@ -149,11 +149,37 @@ def joint_cost_bounds(
     be tight. A nonexistent benchmark is not a cancellable unknown price.
     Cents and signed quantities are integers, without intermediate rounding.
     """
+    return _weighted_cost_bounds(((1, executions),), scenarios)
+
+
+def relative_cost_bounds(
+    candidate: Iterable[tuple[BenchmarkRef, FixedExecution]],
+    reference: Iterable[tuple[BenchmarkRef, FixedExecution]],
+    scenarios: Mapping[BenchmarkRef, BenchmarkScenario],
+) -> JointBounds:
+    """Bound candidate cost minus reference cost over the same price scenario.
+
+    The shared map assigns one domain to each asserted reference identity.
+    Subtracting separately calculated ranges can lose cancellation. All
+    execution fees are validated as nonnegative; their difference can be
+    negative. An empty side costs zero in this model. The caller is responsible
+    for checking comparability of quantities/mandates before interpreting the
+    resulting dollar difference.
+    """
+    return _weighted_cost_bounds(((1, candidate), (-1, reference)), scenarios)
+
+
+def _weighted_cost_bounds(
+    groups: Iterable[tuple[int, Iterable[tuple[BenchmarkRef, FixedExecution]]]],
+    scenarios: Mapping[BenchmarkRef, BenchmarkScenario],
+) -> JointBounds:
     constant = 0
     net_shares: dict[BenchmarkRef, int] = {}
-    for ref, order in executions:
-        constant += order.signed_shares * order.fill_price_cents + order.fee_cents
-        net_shares[ref] = net_shares.get(ref, 0) + order.signed_shares
+    for sign, group in groups:
+        for ref, order in group:
+            quantity = sign * order.signed_shares
+            constant += quantity * order.fill_price_cents + sign * order.fee_cents
+            net_shares[ref] = net_shares.get(ref, 0) + quantity
     if not net_shares:
         raise ValueError("at least one execution required")
     if not net_shares.keys() <= scenarios.keys():
@@ -185,7 +211,16 @@ def demo() -> dict[str, object]:
     shared = BenchmarkRef("synthetic-v1", "print-1", cut)
     separate = BenchmarkRef("synthetic-v1", "print-2", cut)
     scenario = BenchmarkScenario(summary, band)
+    # Equal-size alternative fills: sharing the benchmark resolves the cost
+    # comparison; merely equal printed endpoints do not.
+    alternative = FixedExecution(100, 10_120, 150)
     return {
+        "relative_shared_without_band": asdict(relative_cost_bounds(
+            ((shared, buy),), ((shared, alternative),), {shared: BenchmarkScenario(summary)},
+        )),
+        "relative_distinct_with_explicit_bands": asdict(relative_cost_bounds(
+            ((shared, buy),), ((separate, alternative),), {shared: scenario, separate: scenario},
+        )),
         "joint_shared_without_band": asdict(joint_cost_bounds(
             ((shared, buy), (shared, sell)), {shared: BenchmarkScenario(summary)},
         )),

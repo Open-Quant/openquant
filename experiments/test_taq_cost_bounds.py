@@ -140,5 +140,104 @@ class JointBoundsTests(unittest.TestCase):
             self.bounds((), {})
 
 
+
+class RelativeCostBoundsTests(unittest.TestCase):
+    def setUp(self):
+        from taq_cost_bounds import BenchmarkRef, BenchmarkScenario
+
+        self.a = BenchmarkRef("archive-1", "print-1", 3)
+        self.b = BenchmarkRef("archive-1", "print-2", 3)
+        self.summary = BenchmarkSummary(2, 5, 10_000, 10_200)
+        self.band = BenchmarkScenario(self.summary, (9_800, 10_200))
+
+    def test_shared_benchmark_cancels_and_relative_fee_can_be_negative(self):
+        from taq_cost_bounds import relative_cost_bounds
+
+        new = ((self.a, FixedExecution(100, 10_001, 100)),)
+        old = ((self.a, FixedExecution(100, 10_001, 110)),)
+        no_band = {self.a: type(self.band)(self.summary)}
+        self.assertEqual(relative_cost_bounds(new, old, no_band).interval_cents, (-10, -10))
+        self.assertEqual(relative_cost_bounds(old, new, no_band).interval_cents, (10, 10))
+        self.assertEqual(relative_cost_bounds(new, new, no_band).interval_cents, (0, 0))
+
+    def test_same_endpoints_with_different_identity_do_not_cancel(self):
+        from taq_cost_bounds import BenchmarkRef, relative_cost_bounds
+
+        new = ((self.a, FixedExecution(100, 10_100, 0)),)
+        old_fill = FixedExecution(60, 10_000, 0)
+        self.assertEqual(
+            relative_cost_bounds(new, ((self.a, old_fill),), {self.a: self.band}).interval_cents,
+            (2_000, 18_000),
+        )
+        for other in (
+            self.b,
+            BenchmarkRef("archive-2", "print-1", 3),
+            BenchmarkRef("archive-1", "print-1", 4),
+        ):
+            with self.subTest(other=other):
+                self.assertEqual(
+                    relative_cost_bounds(new, ((other, old_fill),), {
+                        self.a: self.band, other: self.band,
+                    }).interval_cents,
+                    (-22_000, 42_000),
+                )
+
+    def test_missing_benchmark_distinguished_from_unbounded_existing_price(self):
+        from taq_cost_bounds import BenchmarkRef, relative_cost_bounds
+
+        early = BenchmarkRef("archive-1", "print-1", 1)
+        scenario = type(self.band)(self.summary)
+        fill = FixedExecution(10, 10_000, 0)
+        self.assertEqual(
+            relative_cost_bounds(((self.a, fill),), (), {self.a: scenario}).status,
+            "missing_stress_band",
+        )
+        self.assertEqual(
+            relative_cost_bounds(((early, fill),), ((early, fill),), {early: scenario}).status,
+            "no_benchmark",
+        )
+
+    def test_empty_side_is_zero_but_both_empty_and_missing_domains_rejected(self):
+        from taq_cost_bounds import joint_cost_bounds, relative_cost_bounds
+
+        new = ((self.a, FixedExecution(1, 10_001, 0)),)
+        self.assertEqual(
+            relative_cost_bounds(new, (), {self.a: self.band}),
+            joint_cost_bounds(new, {self.a: self.band}),
+        )
+        with self.assertRaisesRegex(ValueError, "at least one execution"):
+            relative_cost_bounds((), (), {})
+        with self.assertRaisesRegex(ValueError, "scenario missing"):
+            relative_cost_bounds(new, new, {})
+
+    def test_matches_integer_oracle_for_generators_and_overlapping_batches(self):
+        from taq_cost_bounds import relative_cost_bounds
+
+        x, y = range(10_000, 10_004), range(10_002, 10_007)
+        evidence = {
+            self.a: type(self.band)(self.summary, (min(x), max(x))),
+            self.b: type(self.band)(self.summary, (min(y), max(y))),
+        }
+        for q, r, s, t in itertools.product((-7, -1, 1, 7), repeat=4):
+            new = ((self.a, FixedExecution(q, 10_002, 1)),
+                   (self.b, FixedExecution(r, 10_008, 5)))
+            old = ((self.a, FixedExecution(s, 10_005, 8)),
+                   (self.b, FixedExecution(t, 10_003, 2)))
+            oracle = [
+                (q * (10_002 - a) + 1 + r * (10_008 - b) + 5)
+                - (s * (10_005 - a) + 8 + t * (10_003 - b) + 2)
+                for a, b in itertools.product(x, y)
+            ]
+            lo, hi = min(oracle), max(oracle)
+            self.assertEqual(
+                relative_cost_bounds(iter(new), iter(old), evidence).interval_cents,
+                (lo, hi),
+            )
+            self.assertEqual(
+                relative_cost_bounds(reversed(old), reversed(new), evidence).interval_cents,
+                (-hi, -lo),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
