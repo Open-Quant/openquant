@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Symptom, cause and fix for the failures you actually hit building OpenQuant.
 status: authored
-last_authored: '2026-11-26'
+last_authored: '2026-12-11'
 audience:
   - quant-dev
   - platform-engineering
@@ -441,7 +441,8 @@ executor without rewriting the research notebook.
 | --- | --- |
 | Kernel not found or an unexpected Python executable | Inspect the environment's `python3` kernelspec and the probe's inside-kernel paths. The executor explicitly selects `python3`; notebook metadata alone does not override it. |
 | Kernel dies before replying to `kernel_info` | Read the earlier exception. A restricted Linux run reproduced this with `Operation not permitted` during ZeroMQ interface discovery. Interface enumeration can fail even when a loopback socket can bind; the final exception alone does not identify the cause. |
-| Address binding denied or port already in use | Inspect the actual bind error and the runtime's loopback permissions. This is a different failure from interface discovery. |
+| `Address already in use` on loopback | Treat this as a bind conflict, not a Python cell failure. The error does not identify the process holding the port. Compare the serial and parallel runs below. |
+| `Permission denied` on bind | Check the runner's loopback permissions. This is different from both an occupied port and interface discovery. |
 | A Python cell traceback | Inspect the partially executed output at the path reported by the executor. Fix that cell or its input, not the kernel's startup configuration. |
 
 The executor writes partial output after an ordinary cell execution error.
@@ -456,6 +457,32 @@ or replace the executor with a plain `exec` loop to report success.
 not validation of notebook rich outputs, kernel isolation or committed figures.
 A one-cell probe in another environment also does not replace the affected full
 notebook run and output comparison.
+
+### Compare serial and parallel kernel starts
+
+Use a disposable checkout of the **same commit**, with the same locked
+dependencies and release extension. Clear unintended notebook input overrides.
+If the log identifies the affected notebook, run its numeric ID first:
+
+```bash
+just notebooks-run --check --jobs 1 --only 01  # replace 01 with the affected ID
+just notebooks-run --check --jobs 1           # full suite including figure comparison
+```
+
+If the full serial check passes, repeat with the original worker count in an
+isolated environment (use `--jobs 0` to match hosted CPU-based concurrency).
+A serial pass with a parallel failure narrows the problem to the conditions of
+the parallel run; it does not identify who held the port or establish CI recovery.
+Keep the first ZeroMQ error, notebook selection, worker count and exact SHA.
+Do not kill the process that owns a port without identifying it.
+
+For example, [this hosted job](https://github.com/Open-Quant/openquant/actions/runs/48681756931/job/149634164567)
+logged successful notebooks before a loopback bind conflict and then
+`Kernel died before replying to kernel_info`. The comparison step did not run.
+Its uploaded artifact can help diagnose the attempt, but does not prove a full
+run: in-place execution can leave committed notebooks alongside fresh outputs.
+For a verification receipt, check both execution and comparison in the
+[workflow](/workflows/notebook-research-workflow/#what-ci-checks).
 
 **Status: source-checked.** The distinctions follow
 `notebooks/python/scripts/execute_notebook_cells.py` and the workflow's probe.
