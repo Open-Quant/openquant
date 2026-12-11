@@ -52,3 +52,24 @@ fn variance_retains_exact_subnormal_products_without_losing_cancellation() {
     assert_eq!(RiskMetrics.calculate_variance(&covariance, &[0.5, -0.5]).unwrap().to_bits(), 0);
     assert_eq!(RiskMetrics.calculate_variance(&covariance, &[0.5, 0.]).unwrap().to_bits(), 1 << 50);
 }
+
+#[test]
+fn variance_recovers_underflow_rounded_up_to_smallest_normal() {
+    let m = f64::MIN_POSITIVE;
+    let p = f64::from_bits(1.0_f64.to_bits() - 1);
+    // Each off-diagonal term is the tie immediately below m and rounds up.
+    let covariance = DMatrix::from_row_slice(2, 2, &[0., m, m, -2. * m]);
+    let expected = -f64::from_bits(1);
+    assert_eq!(RiskMetrics.calculate_variance(&covariance, &[p, 1.]).unwrap(), expected);
+    // If the same tie occurs in the first multiplication, multiplying by 2
+    // hides the boundary in the final term. Only the pair check can detect it.
+    let covariance = DMatrix::from_row_slice(3, 3, &[0., m, 0., 0., 0., 0., 0., 0., -2. * m]);
+    assert_eq!(RiskMetrics.calculate_variance(&covariance, &[p, 2., 1.]).unwrap(), expected);
+}
+
+#[test]
+fn variance_preserves_exact_zero_at_the_smallest_normal_boundary() {
+    let m = f64::MIN_POSITIVE;
+    let covariance = DMatrix::from_row_slice(2, 2, &[0., m, m, -2. * m]);
+    assert_eq!(RiskMetrics.calculate_variance(&covariance, &[1., 1.]).unwrap().to_bits(), 0);
+}

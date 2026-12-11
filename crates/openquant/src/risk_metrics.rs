@@ -75,7 +75,8 @@ fn recover_variance(covariance: &DMatrix<f64>, weights: &[f64], ordinary: f64) -
                     return false;
                 }
                 let pair = left * covariance;
-                pair.abs() < f64::MIN_POSITIVE || (pair * right).abs() < f64::MIN_POSITIVE
+                // A midpoint below the normal range can round up to MIN_POSITIVE.
+                pair.abs() <= f64::MIN_POSITIVE || (pair * right).abs() <= f64::MIN_POSITIVE
             }))
     {
         return ordinary;
