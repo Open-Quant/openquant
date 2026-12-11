@@ -24,3 +24,31 @@ fn variance_retains_real_overflow_and_nonfinite_input_behavior() {
     let covariance = DMatrix::from_element(1, 1, f64::INFINITY);
     assert!(RiskMetrics.calculate_variance(&covariance, &[0.]).unwrap().is_nan());
 }
+
+#[test]
+fn variance_keeps_positive_subnormal_after_every_term_rounds_to_zero() {
+    let tiny = f64::from_bits(1);
+    let covariance = DMatrix::from_element(2, 2, tiny);
+    assert_eq!(RiskMetrics.calculate_variance(&covariance, &[0.5, 0.5]).unwrap().to_bits(), 1);
+}
+
+#[test]
+fn variance_keeps_correct_subnormal_when_rounded_terms_are_nonzero() {
+    let covariance = DMatrix::from_element(2, 2, f64::from_bits(3));
+    assert_eq!(RiskMetrics.calculate_variance(&covariance, &[0.5, 0.5]).unwrap().to_bits(), 3);
+}
+
+#[test]
+fn variance_retains_exact_zero_and_rounds_genuine_underflow_to_zero() {
+    let covariance = DMatrix::from_element(2, 2, f64::from_bits(1));
+    assert_eq!(RiskMetrics.calculate_variance(&covariance, &[0.5, -0.5]).unwrap().to_bits(), 0);
+    let scalar = DMatrix::from_element(1, 1, f64::from_bits(1));
+    assert_eq!(RiskMetrics.calculate_variance(&scalar, &[0.5]).unwrap().to_bits(), 0);
+}
+
+#[test]
+fn variance_retains_exact_subnormal_products_without_losing_cancellation() {
+    let covariance = DMatrix::from_element(2, 2, f64::MIN_POSITIVE);
+    assert_eq!(RiskMetrics.calculate_variance(&covariance, &[0.5, -0.5]).unwrap().to_bits(), 0);
+    assert_eq!(RiskMetrics.calculate_variance(&covariance, &[0.5, 0.]).unwrap().to_bits(), 1 << 50);
+}

@@ -293,10 +293,10 @@ pub(crate) fn scaled_return(end: f64, start: f64, side: f64) -> Option<f64> {
     Some(if negative { -magnitude } else { magnitude })
 }
 
-/// Recover a finite-input sum of triple products after the ordinary arithmetic overflowed.
+/// Recover a finite-input sum of triple products after exceptional ordinary arithmetic.
 /// Round only the final signed sum. Nonfinite operands retain the ordinary result.
 #[cold]
-pub(crate) fn recover_overflowed_triple_sum(
+pub(crate) fn exact_triple_sum_or(
     terms: impl Iterator<Item = (f64, f64, f64)>,
     ordinary: f64,
 ) -> f64 {
