@@ -239,5 +239,152 @@ class RelativeCostBoundsTests(unittest.TestCase):
             )
 
 
+
+class TwoCutBoundsTests(unittest.TestCase):
+    def setUp(self):
+        from taq_cost_bounds import (
+            BenchmarkRef, BenchmarkScenario, TwoCutMoveCap, two_cut_relative_cost_bounds,
+        )
+
+        self.first = BenchmarkRef("synthetic-src", "print", 2)
+        self.second = BenchmarkRef("synthetic-src", "print", 3)
+        self.summary = BenchmarkSummary(1, 5, 100, 140)
+        self.scenario = BenchmarkScenario
+        self.cap = TwoCutMoveCap
+        self.bounds = two_cut_relative_cost_bounds
+
+    def test_cap_changes_sign_identification_without_inferred_coupling(self):
+        from taq_cost_bounds import relative_cost_bounds
+
+        summary = BenchmarkSummary(1, 5, 10_000, 10_200)
+        scenario = self.scenario(summary, (10_000, 10_150))
+        evidence = {self.first: scenario, self.second: scenario}
+        new = ((self.first, FixedExecution(100, 10_100, 125)),)
+        old = ((self.second, FixedExecution(100, 10_120, 150)),)
+        self.assertEqual(relative_cost_bounds(new, old, evidence).interval_cents, (-17_025, 12_975))
+        for distance, expected in [(20, (-4_025, -25)), (21, (-4_125, 75))]:
+            with self.subTest(distance=distance):
+                actual = self.bounds(new, old, evidence, self.cap(self.first, self.second, distance))
+                self.assertEqual(actual.status, "bounded")
+                self.assertEqual(actual.interval_cents, expected)
+                for value, pair in zip(expected, (actual.lower_witness, actual.upper_witness), strict=True):
+                    self.assertIsNotNone(pair)
+                    x, y = pair
+                    self.assertTrue(all(10_000 <= z <= 10_150 for z in pair))
+                    self.assertLessEqual(abs(x - y), distance)
+                    self.assertEqual(new[0][1].cost(x) - old[0][1].cost(y), value)
+
+    def test_touching_strip_returns_exact_witness_and_empty_strip_is_not_a_bound(self):
+        evidence = {
+            self.first: self.scenario(self.summary, (100, 110)),
+            self.second: self.scenario(self.summary, (130, 140)),
+        }
+        buy = FixedExecution(1, 117, 0)
+        sell = FixedExecution(-1, 117, 0)
+        new = ((self.first, buy),)
+        old = ((self.second, sell),)
+        result = self.bounds(new, old, evidence, self.cap(self.first, self.second, 20))
+        self.assertEqual(result.status, "bounded")
+        self.assertEqual(result.interval_cents, (-6, -6))
+        self.assertEqual((result.lower_witness, result.upper_witness), ((110, 130), (110, 130)))
+        result = self.bounds(new, old, evidence, self.cap(self.first, self.second, 19))
+        self.assertEqual(result.status, "infeasible_move_cap")
+        self.assertIsNone(result.interval_cents)
+        self.assertIsNone(result.lower_witness)
+        self.assertIsNone(result.upper_witness)
+        # A flat objective cannot turn a contradictory scenario into a match.
+        flat = (*new, *old)
+        self.assertEqual(
+            self.bounds(flat, flat, evidence, self.cap(self.first, self.second, 19)).status,
+            "infeasible_move_cap",
+        )
+
+    def test_zero_cap_and_known_endpoint_have_stated_domains_only(self):
+        from taq_cost_bounds import BenchmarkRef
+
+        start = BenchmarkRef("synthetic-src", "print", 1)
+        scenario = self.scenario(self.summary, (100, 105))
+        new = ((start, FixedExecution(2, 120, 3)),)
+        old = ((self.second, FixedExecution(2, 130, 4)),)
+        result = self.bounds(new, old, {start: scenario, self.second: scenario},
+                             self.cap(start, self.second, 0))
+        self.assertEqual(result.interval_cents, (-21, -21))
+        self.assertEqual((result.lower_witness, result.upper_witness), ((100, 100), (100, 100)))
+        # No assumption about the first-to-final move is implied by the queried pair.
+        terminal = BenchmarkRef("synthetic-src", "print", 5)
+        self.assertEqual(
+            self.bounds(new, ((terminal, old[0][1]),), {start: scenario, terminal: scenario},
+                        self.cap(start, terminal, 39)).status,
+            "infeasible_move_cap",
+        )
+
+    def test_scope_errors_and_missing_domains_do_not_drop_a_third_reference(self):
+        from taq_cost_bounds import BenchmarkRef
+
+        fill = FixedExecution(1, 120, 0)
+        new, old = ((self.first, fill),), ((self.second, fill),)
+        for first, second, distance in [
+            (self.first, self.first, 1), (self.second, self.first, 1),
+            (self.first, BenchmarkRef("foreign", "print", 3), 1),
+            (self.first, BenchmarkRef("synthetic-src", "different", 3), 1),
+            (self.first, self.second, -1), (self.first, self.second, True),
+        ]:
+            with self.subTest(first=first, second=second, distance=distance), self.assertRaises(ValueError):
+                self.cap(first, second, distance)
+        cap = self.cap(self.first, self.second, 1)
+        scenario = self.scenario(self.summary, (100, 105))
+        evidence = {self.first: scenario, self.second: scenario}
+        with self.assertRaisesRegex(ValueError, "exactly the cap"):
+            self.bounds(new, (), evidence, cap)
+        third = BenchmarkRef("synthetic-src", "print", 4)
+        with self.assertRaisesRegex(ValueError, "exactly the cap"):
+            self.bounds((*new, (third, fill)), old, {**evidence, third: scenario}, cap)
+        with self.assertRaisesRegex(ValueError, "scenario missing"):
+            self.bounds(new, old, {self.first: scenario}, cap)
+        with self.assertRaisesRegex(ValueError, "same summary"):
+            self.bounds(new, old, {
+                self.first: scenario, self.second: self.scenario(BenchmarkSummary(1, 5, 101, 140)),
+            }, cap)
+
+    def test_no_benchmark_and_no_finite_stress_band_remain_distinct(self):
+        from taq_cost_bounds import BenchmarkRef
+
+        unavailable = BenchmarkRef("synthetic-src", "print", 0)
+        fill = FixedExecution(1, 120, 0)
+        scenario = self.scenario(self.summary)
+        for first, status in ((unavailable, "no_benchmark"), (self.first, "missing_stress_band")):
+            with self.subTest(first=first):
+                result = self.bounds(
+                    ((first, fill),), ((self.second, fill),),
+                    {first: scenario, self.second: scenario}, self.cap(first, self.second, 3),
+                )
+                self.assertEqual(result.status, status)
+                self.assertIsNone(result.interval_cents)
+                self.assertIsNone(result.lower_witness)
+                self.assertIsNone(result.upper_witness)
+
+    def test_vertex_answer_matches_direct_integer_price_pairs(self):
+        domains = ((1, 1), (1, 4), (2, 5), (4, 6), (6, 6))
+        for a, b, distance, q, r in itertools.product(domains, domains, range(7),
+                                                       (-3, -1, 1, 3), (-3, -1, 1, 3)):
+            evidence = {self.first: self.scenario(self.summary, a),
+                        self.second: self.scenario(self.summary, b)}
+            first_fill, second_fill = FixedExecution(q, 5, 7), FixedExecution(r, 2, 11)
+            new, old = ((self.first, first_fill),), ((self.second, second_fill),)
+            values = {
+                (x, y): q * (5 - x) + 7 - r * (2 - y) - 11
+                for x, y in itertools.product(range(a[0], a[1] + 1), range(b[0], b[1] + 1))
+                if abs(x - y) <= distance
+            }
+            result = self.bounds(iter(new), iter(old), evidence, self.cap(self.first, self.second, distance))
+            if not values:
+                self.assertEqual((result.status, result.interval_cents), ("infeasible_move_cap", None))
+                continue
+            self.assertEqual(result.status, "bounded")
+            self.assertEqual(result.interval_cents, (min(values.values()), max(values.values())))
+            self.assertEqual(values[result.lower_witness], result.interval_cents[0])
+            self.assertEqual(values[result.upper_witness], result.interval_cents[1])
+
+
 if __name__ == "__main__":
     unittest.main()

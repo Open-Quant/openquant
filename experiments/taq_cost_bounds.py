@@ -169,10 +169,89 @@ def relative_cost_bounds(
     return _weighted_cost_bounds(((1, candidate), (-1, reference)), scenarios)
 
 
-def _weighted_cost_bounds(
-    groups: Iterable[tuple[int, Iterable[tuple[BenchmarkRef, FixedExecution]]]],
+
+@dataclass(frozen=True)
+class TwoCutMoveCap:
+    """Explicit synthetic bound between two ordered cuts of the same asserted print."""
+
+    first: BenchmarkRef
+    second: BenchmarkRef
+    max_abs_move_cents: int
+
+    def __post_init__(self):
+        if not isinstance(self.first, BenchmarkRef) or not isinstance(self.second, BenchmarkRef):
+            raise ValueError("two benchmark references required")
+        if (self.first.source_snapshot, self.first.benchmark_id) != (
+            self.second.source_snapshot, self.second.benchmark_id,
+        ) or not self.first.cut_tick < self.second.cut_tick:
+            raise ValueError("cap requires the same snapshot and print at two ordered distinct cuts")
+        if type(self.max_abs_move_cents) is not int or self.max_abs_move_cents < 0:
+            raise ValueError("cap must be a nonnegative integer number of cents")
+
+
+@dataclass(frozen=True)
+class TwoCutBounds:
+    status: Literal["bounded", "no_benchmark", "missing_stress_band", "infeasible_move_cap"]
+    interval_cents: tuple[int, int] | None = None
+    # Each pair is (benchmark at cap.first, benchmark at cap.second), in cents.
+    lower_witness: tuple[int, int] | None = None
+    upper_witness: tuple[int, int] | None = None
+
+
+def two_cut_relative_cost_bounds(
+    candidate: Iterable[tuple[BenchmarkRef, FixedExecution]],
+    reference: Iterable[tuple[BenchmarkRef, FixedExecution]],
     scenarios: Mapping[BenchmarkRef, BenchmarkScenario],
-) -> JointBounds:
+    cap: TwoCutMoveCap,
+) -> TwoCutBounds:
+    """Exact candidate-minus-reference extrema under a stipulated pairwise move cap.
+
+    Both cuts must have a finite modeled domain: a known endpoint or an
+    explicit interior stress band. The cap is not inferred from matching
+    endpoints, and never supplies a missing band. It constrains only this
+    pair, not intervening ticks or real recipient availability. No cap is
+    applied by the separate uncoupled relative_cost_bounds() function.
+    """
+    if not isinstance(cap, TwoCutMoveCap):
+        raise ValueError("explicit two-cut move cap required")
+    constant, net_shares = _signed_exposure(((1, candidate), (-1, reference)))
+    first, second = cap.first, cap.second
+    if net_shares.keys() != {first, second}:
+        raise ValueError("executions must reference exactly the cap cuts")
+    if not net_shares.keys() <= scenarios.keys():
+        raise ValueError("benchmark scenario missing for a referenced benchmark")
+    a, b = scenarios[first], scenarios[second]
+    if a.summary != b.summary:
+        raise ValueError("two cuts of the same print require the same summary")
+    if first.cut_tick < a.summary.first_tick:
+        return TwoCutBounds("no_benchmark")
+    x_band, y_band = a.price_band(first.cut_tick), b.price_band(second.cut_tick)
+    if x_band is None or y_band is None:
+        return TwoCutBounds("missing_stress_band")
+
+    # A linear objective attains its endpoints at vertices of the box
+    # intersected with the closed diagonal strip |x-y| <= d. Every vertex
+    # is integer because the box endpoints and strip offsets are integer.
+    # Corners and side/strip intersections include degenerate segments/points.
+    d = cap.max_abs_move_cents
+    corners = {(x, y) for x in x_band for y in y_band}
+    crossings = {(x, x + delta) for x in x_band for delta in (-d, d)}
+    crossings.update((y + delta, y) for y in y_band for delta in (-d, d))
+    values = [
+        (constant - net_shares[first] * x - net_shares[second] * y, (x, y))
+        for x, y in corners | crossings
+        if x_band[0] <= x <= x_band[1] and y_band[0] <= y <= y_band[1] and abs(x - y) <= d
+    ]
+    if not values:
+        return TwoCutBounds("infeasible_move_cap")
+    low, low_witness = min(values)
+    high, high_witness = max(values)
+    return TwoCutBounds("bounded", (low, high), low_witness, high_witness)
+
+
+def _signed_exposure(
+    groups: Iterable[tuple[int, Iterable[tuple[BenchmarkRef, FixedExecution]]]],
+) -> tuple[int, dict[BenchmarkRef, int]]:
     constant = 0
     net_shares: dict[BenchmarkRef, int] = {}
     for sign, group in groups:
@@ -180,6 +259,14 @@ def _weighted_cost_bounds(
             quantity = sign * order.signed_shares
             constant += quantity * order.fill_price_cents + sign * order.fee_cents
             net_shares[ref] = net_shares.get(ref, 0) + quantity
+    return constant, net_shares
+
+
+def _weighted_cost_bounds(
+    groups: Iterable[tuple[int, Iterable[tuple[BenchmarkRef, FixedExecution]]]],
+    scenarios: Mapping[BenchmarkRef, BenchmarkScenario],
+) -> JointBounds:
+    constant, net_shares = _signed_exposure(groups)
     if not net_shares:
         raise ValueError("at least one execution required")
     if not net_shares.keys() <= scenarios.keys():
@@ -214,7 +301,25 @@ def demo() -> dict[str, object]:
     # Equal-size alternative fills: sharing the benchmark resolves the cost
     # comparison; merely equal printed endpoints do not.
     alternative = FixedExecution(100, 10_120, 150)
+    earlier = BenchmarkRef(shared.source_snapshot, shared.benchmark_id, 3)
+    two_cut_new = ((earlier, buy),)
+    two_cut_old = ((shared, alternative),)
+    two_cut_scenarios = {earlier: scenario, shared: scenario}
     return {
+        "relative_same_print_two_cut_cap_sensitivity": {
+            "first_cut_tick": earlier.cut_tick,
+            "second_cut_tick": shared.cut_tick,
+            "witness_order": "earlier price, later price; both in cents",
+            "without_cap": asdict(relative_cost_bounds(two_cut_new, two_cut_old, two_cut_scenarios)),
+            "cap_20_cents": asdict(two_cut_relative_cost_bounds(
+                two_cut_new, two_cut_old, two_cut_scenarios,
+                TwoCutMoveCap(earlier, shared, 20),
+            )),
+            "cap_21_cents": asdict(two_cut_relative_cost_bounds(
+                two_cut_new, two_cut_old, two_cut_scenarios,
+                TwoCutMoveCap(earlier, shared, 21),
+            )),
+        },
         "relative_shared_without_band": asdict(relative_cost_bounds(
             ((shared, buy),), ((shared, alternative),), {shared: BenchmarkScenario(summary)},
         )),
