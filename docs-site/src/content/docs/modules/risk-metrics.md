@@ -2,7 +2,7 @@
 title: "risk_metrics"
 description: "Historical value at risk, expected shortfall, conditional drawdown at risk and portfolio variance."
 status: authored
-last_authored: '2026-11-08'
+last_authored: '2026-12-12'
 audience:
   - quant-dev
   - platform-engineering
@@ -138,8 +138,8 @@ implementation's tail-selection convention, not a failure of properly defined co
 Conditional drawdown at risk takes the same "higher" quantile of the drawdowns and averages
 every drawdown **at or above** it, so its tail always holds at least the maximum drawdown and
 the result is never `NaN` on nonempty finite input with a valid confidence level.
-That does not guarantee a finite result: drawdown subtraction or summing the tail
-can overflow to positive infinity.
+That does not guarantee a finite result: the selected-tail mean can itself exceed the
+finite binary64 range. See [overflow recovery](#finite-tail-mean-overflow) below.
 
 ## From Rust
 
@@ -218,4 +218,4 @@ assert_eq!(
 
 ### Finite tail-mean overflow
 
-Expected shortfall keeps its strict-below-VaR tail, and CDaR keeps its inclusive tail. If summing finite tail values overflows, the mean is recovered using exact binary64 integer accumulation and one final nearest-even rounding. Ordinary sum/division, empty-tail NaN and nonfinite tail values retain their existing behavior. This does not recover overflow in an individual drawdown subtraction or change the shared statistics estimators.
+Expected shortfall keeps its strict-below-VaR tail, and CDaR keeps its inclusive tail. If summing finite tail values overflows, the mean is recovered using exact binary64 integer accumulation and one final nearest-even rounding. Ordinary sum/division, empty-tail NaN and nonfinite tail values retain their existing behavior. For finite equity inputs, CDaR also recovers an individually overflowed drawdown if the selected tail can still have a finite mean. Tail membership uses the existing rounded drawdowns, including ties; the recovered mean uses the original peak and equity values, rounded once. Shared statistics estimators are unchanged.
