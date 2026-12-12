@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Symptom, cause and fix for the failures you actually hit building OpenQuant.
 status: authored
-last_authored: '2026-12-11'
+last_authored: '2026-12-12'
 audience:
   - quant-dev
   - platform-engineering
@@ -476,13 +476,25 @@ the parallel run; it does not identify who held the port or establish CI recover
 Keep the first ZeroMQ error, notebook selection, worker count and exact SHA.
 Do not kill the process that owns a port without identifying it.
 
-For example, [this hosted job](https://github.com/Open-Quant/openquant/actions/runs/48681756931/job/149634164567)
-logged successful notebooks before a loopback bind conflict and then
-`Kernel died before replying to kernel_info`. The comparison step did not run.
-Its uploaded artifact can help diagnose the attempt, but does not prove a full
-run: in-place execution can leave committed notebooks alongside fresh outputs.
-For a verification receipt, check both execution and comparison in the
-[workflow](/workflows/notebook-research-workflow/#what-ci-checks).
+#### Tell a passing run from a fixed failure
+
+In the hosted [Notebooks workflow](/workflows/notebook-research-workflow/#what-ci-checks),
+read **Execute every notebook** and **Committed outputs are up to date** on
+the same job and commit. Do not use artifact upload as a substitute for either:
+the upload runs even after a failure, and in-place execution can leave committed
+notebooks alongside fresh outputs.
+
+| Same main commit (`8f13dd6`), different scheduled runs | Execution | Committed-output comparison |
+| --- | --- | --- |
+| [December 11](https://github.com/Open-Quant/openquant/actions/runs/48681756931/job/149634164567) | Several notebooks ran before a loopback bind conflict; the kernel never replied to `kernel_info`. | Skipped. |
+| [December 12](https://github.com/Open-Quant/openquant/actions/runs/48907585334/job/150414392552) | All notebooks executed successfully. | Passed. |
+
+The second job verifies the committed outputs at that commit for that run.
+It does not identify the port owner or prove the failure was fixed. If it
+recurs, compare the first error and the actual worker count on the affected
+runner before attributing it to a code change. `--jobs 0` selects a worker count
+from the current machine's CPUs, so the same flag need not reproduce the same
+parallelism elsewhere.
 
 **Status: source-checked.** The distinctions follow
 `notebooks/python/scripts/execute_notebook_cells.py` and the workflow's probe.
