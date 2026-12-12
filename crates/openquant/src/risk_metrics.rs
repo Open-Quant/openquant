@@ -221,7 +221,9 @@ impl RiskMetrics {
     ///
     /// On finite input the result is never `NaN`; a `NaN` in `cumulative` can make it `NaN`.
     /// Overflow of a sum of finite tail drawdowns is recovered with one final binary64
-    /// rounding. Overflow in an individual drawdown subtraction is not recovered.
+    /// rounding. If an individual drawdown overflows on finite inputs, the original
+    /// differences in the selected tail are averaged exactly and rounded once. Tail
+    /// selection still uses the ordinary rounded drawdowns.
     ///
     /// # Errors
     ///
@@ -260,7 +262,26 @@ impl RiskMetrics {
             // only reachable when q is NaN (NaN in the input)
             return Ok(f64::NAN);
         }
-        Ok(recover_overflowed_mean(&tail, tail.iter().sum::<f64>() / tail.len() as f64))
+        let ordinary = tail.iter().sum::<f64>() / tail.len() as f64;
+        if ordinary.is_infinite()
+            && q.is_finite()
+            && tail.contains(&f64::INFINITY)
+            && cumulative.iter().all(|v| v.is_finite())
+        {
+            // An infinite threshold selects only draws that individually round to
+            // infinity; so does their exact average. With a finite threshold, smaller
+            // selected draws can bring the exact mean back into range.
+            let mut peak = f64::NEG_INFINITY;
+            let pairs = cumulative.iter().filter_map(|&value| {
+                peak = peak.max(value);
+                (peak - value >= q).then_some((peak, value))
+            });
+            return Ok(crate::util::exact_product::mean_of_nonnegative_differences(
+                pairs,
+                tail.len(),
+            ));
+        }
+        Ok(recover_overflowed_mean(&tail, ordinary))
     }
 
     /// [`Self::calculate_conditional_drawdown_risk`] on the first column of `cumulative`.
