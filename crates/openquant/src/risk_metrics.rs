@@ -44,7 +44,7 @@
 //! # }
 //! ```
 
-use crate::util::exact_product::recover_overflowed_mean;
+use crate::util::exact_product::{exact_triple_sum_or, recover_overflowed_mean};
 use crate::util::stats::{self, QuantileMethod};
 use nalgebra::DMatrix;
 
@@ -62,6 +62,28 @@ pub enum RiskMetricsError {
     DimensionMismatch,
 }
 
+// Run the underflow scan outside the ordinary quadratic-form loop.
+#[cold]
+fn recover_variance(covariance: &DMatrix<f64>, weights: &[f64], ordinary: f64) -> f64 {
+    let terms = weights.iter().enumerate().flat_map(|(i, &left)| {
+        weights.iter().enumerate().map(move |(j, &right)| (left, covariance[(i, j)], right))
+    });
+    if ordinary == 0.0
+        && (!weights.iter().any(|&weight| weight != 0.0)
+            || !terms.clone().any(|(left, covariance, right)| {
+                if left == 0.0 || covariance == 0.0 || right == 0.0 {
+                    return false;
+                }
+                let pair = left * covariance;
+                // A midpoint below the normal range can round up to MIN_POSITIVE.
+                pair.abs() <= f64::MIN_POSITIVE || (pair * right).abs() <= f64::MIN_POSITIVE
+            }))
+    {
+        return ordinary;
+    }
+    exact_triple_sum_or(terms, ordinary)
+}
+
 /// Stateless calculator of historical risk measures; every measure is a method.
 ///
 /// Construct it as the unit value `RiskMetrics` (or `RiskMetrics::default()`). See the
@@ -75,6 +97,9 @@ impl RiskMetrics {
     /// `covariance` is `n x n` with rows/columns in the same asset order as `weights`; the
     /// result is in the units of the covariance, e.g. per-period variance of returns. Weights
     /// are used as given (not normalised). Empty inputs (`0 x 0` and `[]`) return `Ok(0.0)`.
+    /// On finite inputs, ordinary overflow, subnormal results and zeros with potentially
+    /// underflowed terms are recomputed exactly and rounded once. Ordinary normal results
+    /// keep the original accumulation order.
     ///
     /// # Errors
     ///
@@ -109,7 +134,10 @@ impl RiskMetrics {
                 total += weights[i] * covariance[(i, j)] * weights[j];
             }
         }
-        Ok(total)
+        if total.is_normal() {
+            return Ok(total);
+        }
+        Ok(recover_variance(covariance, weights, total))
     }
 
     /// Historical value at risk: the "higher" `confidence_level`-quantile of `returns`.
