@@ -2,6 +2,7 @@ use chrono::{Duration, NaiveDate, NaiveDateTime};
 use criterion::{criterion_group, criterion_main, BatchSize, Bencher, Criterion};
 use openquant::bet_sizing::{bet_size_reserve, bet_size_reserve_full};
 use openquant::etf_trick::{EtfTrick, Table};
+use openquant::sample_weights::{get_weights_by_return, get_weights_by_time_decay};
 use openquant::sampling::{
     get_av_uniqueness_from_triple_barrier, get_ind_mat_average_uniqueness, get_ind_matrix,
 };
@@ -98,6 +99,31 @@ fn bench_ind_mat_average_uniqueness(c: &mut Criterion) {
         b.iter(|| {
             let u = get_ind_mat_average_uniqueness(black_box(&ind)).unwrap();
             black_box(u);
+        });
+    });
+}
+
+fn bench_sample_weights(c: &mut Criterion) {
+    let start = chrono::DateTime::UNIX_EPOCH.naive_utc();
+    let prices = fixture_series(4096);
+    let bars: Vec<_> = prices
+        .into_iter()
+        .enumerate()
+        .map(|(i, price)| (start + Duration::minutes(i as i64), price))
+        .collect();
+    let events: Vec<_> = synthetic_spans(bars.len(), 700)
+        .into_iter()
+        .map(|(first, last)| (bars[first].0, bars[last].0, 1.0))
+        .collect();
+
+    c.bench_function("sample_weights/return_4096_700", |b| {
+        b.iter(|| black_box(get_weights_by_return(black_box(&events), black_box(&bars)).unwrap()));
+    });
+    c.bench_function("sample_weights/time_decay_4096_700", |b| {
+        b.iter(|| {
+            black_box(
+                get_weights_by_time_decay(black_box(&events), black_box(&bars), 0.5).unwrap(),
+            );
         });
     });
 }
@@ -199,6 +225,7 @@ criterion_group!(
     bench_bet_sizing_reserve_reuse_fit,
     bench_av_uniqueness_from_triple_barrier,
     bench_ind_mat_average_uniqueness,
+    bench_sample_weights,
     bench_etf_series,
     bench_etf_exact_replay
 );

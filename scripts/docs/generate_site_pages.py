@@ -377,6 +377,14 @@ def render_gallery(entries: list[dict], stamp: str) -> str:
 # manifest must have an entry, so a new benchmark cannot reach the page
 # undescribed. Keep in step with crates/openquant/benches/.
 BENCH_DESCRIPTIONS = {
+    "sample_weights_return_4096_700": (
+        "`sample_weights::get_weights_by_return`: attribute returns to 700 synthetic events "
+        "over 4,096 sorted bars."
+    ),
+    "sample_weights_time_decay_4096_700": (
+        "`sample_weights::get_weights_by_time_decay`: apply uniqueness-based decay to 700 "
+        "synthetic events over 4,096 sorted bars."
+    ),
     "structural_breaks_csw_prefix_1024": (
         "`structural_breaks::get_chu_stinchcombe_white_statistics`, two-sided test "
         "on 1,024 synthetic prices"

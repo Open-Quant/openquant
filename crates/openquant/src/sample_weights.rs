@@ -55,6 +55,7 @@ use crate::util::log_price::log_price_ratio;
 use chrono::NaiveDateTime;
 use itertools::Itertools;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// Errors returned by the sample-weight functions.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -95,34 +96,91 @@ fn num_concurrent_events(
     counts
 }
 
-/// Average uniqueness from triple barrier events.
-#[allow(dead_code)]
-fn get_av_uniqueness_from_triple_barrier(
-    triple_barrier_events: &[(NaiveDateTime, NaiveDateTime, f64)],
-    close_index: &[NaiveDateTime],
-) -> BTreeMap<NaiveDateTime, f64> {
-    let label_endtime: Vec<_> =
-        triple_barrier_events.iter().map(|(t_in, t1, _)| (*t_in, *t1)).collect();
-    let num_conc = num_concurrent_events(close_index, &label_endtime);
+/// Map inclusive timestamps to half-open bar ranges, then sweep their integer deltas.
+struct IndexedSpans {
+    ranges: Vec<Range<usize>>,
+    counts: Vec<usize>,
+}
 
-    // Compute uniqueness per event timestamp
-    let mut uniqueness: Vec<(NaiveDateTime, f64)> = Vec::new();
-    for (t_in, t1, _) in triple_barrier_events {
-        let mut denom = 0.0;
-        for ts in close_index.iter().filter(|ts| **ts >= *t_in && **ts <= *t1) {
-            if let Some(c) = num_conc.get(ts) {
-                denom += 1.0 / (*c as f64);
-            }
+impl IndexedSpans {
+    fn from_sorted_bars(
+        events: &[(NaiveDateTime, NaiveDateTime, f64)],
+        close: &[(NaiveDateTime, f64)],
+    ) -> Option<Self> {
+        if !close.is_sorted_by(|a, b| a.0 <= b.0) {
+            // Preserve the existing scan for out-of-contract, unsorted input.
+            return None;
         }
-        uniqueness.push((*t_in, denom));
+        let mut ranges = Vec::with_capacity(events.len());
+        let mut deltas = vec![0isize; close.len() + 1];
+        for &(start, end, _) in events {
+            let lo = close.partition_point(|bar| bar.0 < start);
+            let hi = close.partition_point(|bar| bar.0 <= end);
+            ranges.push(lo..hi);
+            deltas[lo] += 1;
+            deltas[hi] -= 1;
+        }
+        let mut active = 0isize;
+        let counts = deltas
+            .into_iter()
+            .take(close.len())
+            .map(|delta| {
+                active += delta;
+                debug_assert!(active >= 0);
+                active as usize
+            })
+            .collect();
+        Some(Self { ranges, counts })
     }
 
-    // Normalize to weights summing to 1 over ordering
-    let mut t_w: BTreeMap<NaiveDateTime, f64> = BTreeMap::new();
-    for (ts, uniq) in uniqueness {
-        t_w.insert(ts, uniq);
+    fn average_uniqueness(&self) -> Vec<f64> {
+        self.ranges
+            .iter()
+            .map(|span| {
+                if span.is_empty() {
+                    return 0.0;
+                }
+                let sum: f64 = self.counts[span.clone()].iter().map(|&c| 1.0 / c as f64).sum();
+                sum / span.len() as f64
+            })
+            .collect()
     }
-    t_w
+
+    fn return_weights(
+        &self,
+        close: &[(NaiveDateTime, f64)],
+        events: &[(NaiveDateTime, NaiveDateTime, f64)],
+    ) -> Vec<(NaiveDateTime, f64)> {
+        // Index by arrival bar. A timestamp shared by k rows had a legacy
+        // map count of k times the number of events covering that timestamp.
+        let mut weighted_returns = vec![0.0; close.len()];
+        let mut first = 0;
+        while first < close.len() {
+            let mut end = first + 1;
+            while end < close.len() && close[end].0 == close[first].0 {
+                end += 1;
+            }
+            let count = self.counts[first] * (end - first);
+            if count > 0 {
+                for i in first.max(1)..end {
+                    weighted_returns[i] =
+                        log_price_ratio(close[i].1, close[i - 1].1) / count as f64;
+                }
+            }
+            first = end;
+        }
+        events
+            .iter()
+            .zip(&self.ranges)
+            .map(|(&(start, _, _), span)| {
+                // No return arrives at the first row. Do not use a floating
+                // prefix sum: subtracting prefixes can round away a small span.
+                let first_return = span.start.max(1).min(span.end);
+                let sum: f64 = weighted_returns[first_return..span.end].iter().sum();
+                (start, sum.abs())
+            })
+            .collect()
+    }
 }
 
 /// Sample weights by return attribution (AFML §4.6, Snippet 4.10).
@@ -174,26 +232,33 @@ pub fn get_weights_by_return(
     }
     validate_events(triple_barrier_events)?;
 
-    let num_conc = num_concurrent_events(
-        &close.iter().map(|(ts, _)| *ts).collect_vec(),
-        &triple_barrier_events.iter().map(|(t_in, t1, _)| (*t_in, *t1)).collect_vec(),
-    );
+    let mut weights =
+        if let Some(spans) = IndexedSpans::from_sorted_bars(triple_barrier_events, close) {
+            spans.return_weights(close, triple_barrier_events)
+        } else {
+            let num_conc = num_concurrent_events(
+                &close.iter().map(|(ts, _)| *ts).collect_vec(),
+                &triple_barrier_events.iter().map(|(t_in, t1, _)| (*t_in, *t1)).collect_vec(),
+            );
 
-    // Snippet 4.10: `ret = log(close).diff()` over the whole series, then the sum of
-    // ret / concurrency over [t_in, t_out]. That includes the return arriving at t_in, so the
-    // returns are taken from the full series, not restarted inside each window.
-    let log_returns: Vec<(NaiveDateTime, f64)> =
-        close.windows(2).map(|w| (w[1].0, log_price_ratio(w[1].1, w[0].1))).collect();
+            // Snippet 4.10: `ret = log(close).diff()` over the whole series, then the sum of
+            // ret / concurrency over [t_in, t_out]. That includes the return arriving at t_in, so the
+            // returns are taken from the full series, not restarted inside each window.
+            let log_returns: Vec<(NaiveDateTime, f64)> =
+                close.windows(2).map(|w| (w[1].0, log_price_ratio(w[1].1, w[0].1))).collect();
 
-    let mut weights: Vec<(NaiveDateTime, f64)> = Vec::new();
-    for (t_in, t_out, _) in triple_barrier_events {
-        let sum: f64 = log_returns
-            .iter()
-            .filter(|(ts, _)| *ts >= *t_in && *ts <= *t_out)
-            .filter_map(|(ts, ret)| num_conc.get(ts).map(|c| ret / (*c as f64)))
-            .sum();
-        weights.push((*t_in, sum.abs()));
-    }
+            let mut weights: Vec<(NaiveDateTime, f64)> = Vec::new();
+            for (t_in, t_out, _) in triple_barrier_events {
+                let sum: f64 = log_returns
+                    .iter()
+                    .filter(|(ts, _)| *ts >= *t_in && *ts <= *t_out)
+                    .filter_map(|(ts, ret)| num_conc.get(ts).map(|c| ret / (*c as f64)))
+                    .sum();
+                weights.push((*t_in, sum.abs()));
+            }
+
+            weights
+        };
 
     // Normalize
     let total: f64 = weights.iter().map(|(_, w)| *w).sum();
@@ -258,32 +323,43 @@ pub fn get_weights_by_time_decay(
         return Err(SampleWeightsError::InvalidDecay(decay));
     }
     validate_events(triple_barrier_events)?;
-    let close_index: Vec<NaiveDateTime> = close.iter().map(|(ts, _)| *ts).collect();
+    if triple_barrier_events.is_empty() {
+        return Ok(Vec::new());
+    }
+    let av_uniqueness = if let Some(spans) =
+        IndexedSpans::from_sorted_bars(triple_barrier_events, close)
+    {
+        spans.average_uniqueness()
+    } else {
+        let close_index: Vec<NaiveDateTime> = close.iter().map(|(ts, _)| *ts).collect();
 
-    // num concurrent events per bar
-    let mut conc: Vec<(NaiveDateTime, usize)> = Vec::new();
-    for ts in &close_index {
-        let mut count = 0usize;
-        for (start, end, _) in triple_barrier_events {
-            if *ts >= *start && *ts <= *end {
-                count += 1;
+        // num concurrent events per bar
+        let mut conc: Vec<(NaiveDateTime, usize)> = Vec::new();
+        for ts in &close_index {
+            let mut count = 0usize;
+            for (start, end, _) in triple_barrier_events {
+                if *ts >= *start && *ts <= *end {
+                    count += 1;
+                }
             }
+            conc.push((*ts, count.max(1)));
         }
-        conc.push((*ts, count.max(1)));
-    }
 
-    // average uniqueness per event
-    let mut av_uniqueness = Vec::new();
-    for (start, end, _) in triple_barrier_events {
-        let vals: Vec<f64> = conc
-            .iter()
-            .filter(|(ts, _)| *ts >= *start && *ts <= *end)
-            .map(|(_, c)| 1.0 / (*c as f64))
-            .collect();
-        let avg =
-            if vals.is_empty() { 0.0 } else { vals.iter().sum::<f64>() / (vals.len() as f64) };
-        av_uniqueness.push(avg);
-    }
+        // average uniqueness per event
+        let mut av_uniqueness = Vec::new();
+        for (start, end, _) in triple_barrier_events {
+            let vals: Vec<f64> = conc
+                .iter()
+                .filter(|(ts, _)| *ts >= *start && *ts <= *end)
+                .map(|(_, c)| 1.0 / (*c as f64))
+                .collect();
+            let avg =
+                if vals.is_empty() { 0.0 } else { vals.iter().sum::<f64>() / (vals.len() as f64) };
+            av_uniqueness.push(avg);
+        }
+
+        av_uniqueness
+    };
 
     // Accumulate in start order. The sort is stable, so events sharing a start keep their input
     // order; carrying the event index (not the timestamp) keeps each of them.
