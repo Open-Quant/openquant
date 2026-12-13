@@ -2,7 +2,7 @@
 title: Select data available at a historical decision
 description: Separate observation dates, revisions and availability, then identify the exact selected values with an offline example.
 status: authored
-last_authored: '2026-12-05'
+last_authored: '2026-12-08'
 audience:
   - quant-dev
   - platform-engineering
@@ -241,6 +241,67 @@ pinned snapshots can show an observed absence or a changed row, not confirm an
 exchange cancel or correction. For that claim, retain provider revision messages,
 receive order and decision cutoffs independently.
 
+## Check a packet window at two receive cuts
+
+Use this separate offline experiment when you have extracted packets from one
+known MoldUDP64 line, not a retrospective trade ZIP. It checks whether every
+sequence in your declared window was observed by a receiver cut. Audit the
+transport before filtering for trade messages: filtering first can make a
+valid non-trade sequence look missing.
+
+Run this example from the repository root with Python 3.11+. It invents all
+packet bytes and needs no OpenQuant install, network access or market data.
+
+```python
+from pathlib import Path
+from struct import pack
+import sys
+
+sys.path.insert(0, str(Path("experiments").resolve()))
+from moldudp64_preflight import Datagram, inspect_window
+
+session = b"DEMO000001"
+first = Datagram(10, pack(">10sQHHc", session, 40, 1, 1, b"A"))
+third = Datagram(11, pack(">10sQHHc", session, 42, 1, 1, b"C"))
+heartbeat = Datagram(12, pack(">10sQH", session, 43, 0))
+recovery = Datagram(15, pack(">10sQHHcHc", session, 41, 2, 1, b"B", 1, b"C"))
+packets = (first, third, heartbeat, recovery)
+
+def coverage(cut):
+    return inspect_window(
+        packets, session=session, start=40, stop=43, through_ordinal=cut,
+    )
+
+early = coverage(12)
+late = coverage(15)
+assert (early.complete, early.missing, early.advertised_next) == (False, ((41, 42),), 43)
+assert (late.complete, late.missing, late.duplicates) == (True, (), 1)
+assert [(msg.sequence, msg.ordinal) for msg in late.messages] == [(40, 10), (41, 15), (42, 11)]
+print("cut 12: missing [41, 42); heartbeat advertises 43")
+print("cut 15: complete window; 1 duplicate; sequence 42 first seen at ordinal 11")
+```
+
+```text
+cut 12: missing [41, 42); heartbeat advertises 43
+cut 15: complete window; 1 duplicate; sequence 42 first seen at ordinal 11
+```
+
+The heartbeat announces a next sequence; it does not fill the gap. At the
+inclusive cut of ordinal 15, recovery fills the declared half-open interval
+`[40, 43)`, but sequence 41 was unavailable at ordinal 12. The identical copy
+of sequence 42 preserves the earlier receipt; different bytes at that same
+in-window sequence fail instead of overwriting it. The returned messages are
+sorted by sequence, not by receipt. Here the receiver saw sequence 42 before
+41, so replay must not use sequence order as a substitute for availability.
+
+Record the known source/flow, exact session, sequence bounds, receiver
+ordinal cut and report. Ordinals are positions in a supplied capture, not
+timestamps; to draw clock-time conclusions, keep independently qualified
+receipt times. A complete window does not prove feed authenticity, coverage
+outside the window, or that a trade correction's predecessor is in scope.
+See the [experiment contract](https://github.com/Open-Quant/openquant/blob/main/experiments/MOLDUDP64_PREFLIGHT.md)
+for limits and prerequisites for a real capture.
+
 ## Interpret the evidence before using a result
 
 | Evidence retained | What it supports | What still needs separate validation |
@@ -248,6 +309,7 @@ receive order and decision cutoffs independently.
 | This synthetic example passes | The stated selection and identity invariants hold on these fixtures | Real provider schemas, coverage, corrections, outages and timing |
 | A provider vintage response and query | What that provider returned for the recorded request | Authentic historical availability and completeness for the study |
 | A raw digest and selection receipt | Repeating or detecting changes in the recorded inputs and policy | Whether the underlying values and timestamps are true |
+| Receive-window report at a fixed cut | Which sequences in the declared interval were observed or missing by that receiver cut | Feed authenticity, other windows, trade-revision lineage and clock accuracy |
 | Historical ingestion and processing logs | When the recorded system received and prepared data | Clock quality, missing logs and whether the strategy used that data |
 | A deterministic backtest or notebook | Reproducibility under its inputs and assumptions | Live fills, costs, capacity, operational reliability and future performance |
 
