@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Symptom, cause and fix for the failures you actually hit building OpenQuant.
 status: authored
-last_authored: '2026-12-12'
+last_authored: '2026-12-13'
 audience:
   - quant-dev
   - platform-engineering
@@ -476,6 +476,15 @@ the parallel run; it does not identify who held the port or establish CI recover
 Keep the first ZeroMQ error, notebook selection, worker count and exact SHA.
 Do not kill the process that owns a port without identifying it.
 
+If the parallel traceback has no notebook name, do not use the last `ok` line
+to identify the failed notebook. Workers print results in completion order. In
+the December 11 job, a startup exception escaped before a named result could be
+printed, so the log does not show which unreported notebooks started. Use
+`just notebooks-run --list` to find IDs, then use
+`just notebooks-run --check --jobs 1 --only NN` with an actual ID to check a
+suspect notebook. A single-notebook pass does not exercise full-suite
+parallelism or compare the suite's exported figures.
+
 #### Tell a passing run from a fixed failure
 
 In the hosted [Notebooks workflow](/workflows/notebook-research-workflow/#what-ci-checks),
@@ -487,10 +496,11 @@ notebooks alongside fresh outputs.
 | Same main commit (`8f13dd6`), different scheduled runs | Execution | Committed-output comparison |
 | --- | --- | --- |
 | [December 11](https://github.com/Open-Quant/openquant/actions/runs/48681756931/job/149634164567) | Several notebooks ran before a loopback bind conflict; the kernel never replied to `kernel_info`. | Skipped. |
-| [December 12](https://github.com/Open-Quant/openquant/actions/runs/48907585334/job/150414392552) | All notebooks executed successfully. | Passed. |
+| [December 12 (earlier)](https://github.com/Open-Quant/openquant/actions/runs/48907585334/job/150414392552) | All notebooks executed successfully. | Passed. |
+| [December 12 (later)](https://github.com/Open-Quant/openquant/actions/runs/49039083886/job/150840900425) | All notebooks executed successfully. | Passed. |
 
-The second job verifies the committed outputs at that commit for that run.
-It does not identify the port owner or prove the failure was fixed. If it
+The two successful jobs verify the committed outputs at that commit in those
+runs. They do not identify the port owner or prove the failure was fixed. If it
 recurs, compare the first error and the actual worker count on the affected
 runner before attributing it to a code change. `--jobs 0` selects a worker count
 from the current machine's CPUs, so the same flag need not reproduce the same
