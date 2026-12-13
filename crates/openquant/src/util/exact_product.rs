@@ -533,6 +533,29 @@ pub(crate) fn recover_overflowed_mean(values: &[f64], ordinary_mean: f64) -> f64
     }
 }
 
+/// Recover a nonempty mean of nonnegative differences between finite binary64 pairs.
+/// Sum the original operands in minimum-subnormal units, even when peak - value
+/// overflows, and round once after dividing by the count.
+#[cold]
+pub(crate) fn mean_of_nonnegative_differences(
+    pairs: impl Iterator<Item = (f64, f64)>,
+    count: usize,
+) -> f64 {
+    let mut positive = Big::default();
+    let mut negative = Big::default();
+    for (peak, value) in pairs {
+        for term in [peak, -value] {
+            let (mantissa, exponent) = integer_parts(term);
+            let sum = if term.is_sign_negative() { &mut negative } else { &mut positive };
+            sum.add_product(mantissa as u128, (exponent + 1074) as usize);
+        }
+    }
+    positive.subtract(&negative);
+    let mut denominator = Big::default();
+    denominator.add_product(count as u128, 1074);
+    rounded_ratio(&positive, &denominator)
+}
+
 #[cfg(test)]
 mod mean_recovery_tests {
     use super::recover_overflowed_mean;
