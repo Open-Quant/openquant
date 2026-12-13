@@ -523,3 +523,24 @@ fn test_sigmoid_subnormal_squared_norm_keeps_relative_accuracy() {
         assert!((got - sign * 0.6).abs() < 1e-15);
     }
 }
+
+#[test]
+fn test_inverse_sigmoid_keeps_subnormal_variance_quotient_accurate() {
+    // w = 2^-1074, m = ±1/2; the exact adjustment is ∓2^-537 / sqrt(3).
+    let width = f64::from_bits(1);
+    let magnitude = 2.0_f64.powi(-537) / 3.0_f64.sqrt();
+    for sign in [-1.0, 1.0] {
+        let got = inv_price_sigmoid(0.0, width, sign * 0.5);
+        assert!((got / (-sign * magnitude) - 1.0).abs() <= 4.0 * f64::EPSILON, "{got:e}");
+    }
+}
+
+#[test]
+fn test_sigmoid_width_does_not_magnify_subnormal_square_rounding() {
+    // (3 * 2^-539)^2 = 9/16 of the least subnormal. With m = 2^-332,
+    // the exact width rounds to 9 * 2^-414; the subtracted x^2 is too small to affect it.
+    for sign in [-1.0, 1.0] {
+        let got = get_w_sigmoid(sign * 3.0 * 2.0_f64.powi(-539), sign * 2.0_f64.powi(-332));
+        assert_eq!(got, 9.0 * 2.0_f64.powi(-414));
+    }
+}

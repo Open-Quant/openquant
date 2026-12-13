@@ -164,12 +164,16 @@ pub fn bet_size(w_param: f64, price_div: f64, func: &str) -> Result<f64, BetSizi
 /// `m_bet_size` given `forecast_price` (AFML Snippet 10.4).
 ///
 /// Returns `forecast - m sqrt(w / (1 - m^2))`; not finite at `|m_bet_size| = 1`.
-/// For finite nonnegative width and `|m_bet_size| < 1`, an overflowing intermediate
-/// quotient is evaluated with separate square roots to preserve finite results.
+/// For finite nonnegative width and `|m_bet_size| < 1`, an overflowing or subnormal
+/// intermediate quotient is evaluated with separate square roots.
 pub fn inv_price_sigmoid(forecast_price: f64, w_param: f64, m_bet_size: f64) -> f64 {
     let denominator = 1.0 - m_bet_size * m_bet_size;
     let quotient = w_param / denominator;
-    if quotient.is_infinite() && w_param.is_finite() && w_param >= 0.0 && m_bet_size.abs() < 1.0 {
+    if (quotient.is_infinite() || quotient.is_subnormal())
+        && w_param.is_finite()
+        && w_param >= 0.0
+        && m_bet_size.abs() < 1.0
+    {
         return forecast_price - m_bet_size * (w_param.sqrt() / denominator.sqrt());
     }
     forecast_price - m_bet_size * quotient.sqrt()
@@ -458,13 +462,19 @@ pub fn limit_price(
 /// Sigmoid width `w = x^2 (1/m^2 - 1)` such that divergence `price_div` gives size
 /// `m_bet_size` (AFML Snippet 10.4).
 ///
-/// For finite divergence and `0 < |m_bet_size| < 1`, a nonfinite or zero intermediate
-/// result is recomputed without separately squaring the divergence or bet size.
-/// Ordinary finite nonzero results retain their arithmetic, including cancellation near 1.
+/// For finite divergence and `0 < |m_bet_size| < 1`, a nonfinite or zero
+/// intermediate result, or a subnormal divergence square, is recomputed without
+/// separately squaring the divergence or bet size. Ordinary results retain their
+/// arithmetic, including cancellation near 1.
 pub fn get_w_sigmoid(price_div: f64, m_bet_size: f64) -> f64 {
-    let width = (price_div * price_div) * ((1.0 / (m_bet_size * m_bet_size)) - 1.0);
+    let squared_divergence = price_div * price_div;
+    let width = squared_divergence * ((1.0 / (m_bet_size * m_bet_size)) - 1.0);
     let size = m_bet_size.abs();
-    if (!width.is_finite() || width == 0.0) && price_div.is_finite() && size > 0.0 && size < 1.0 {
+    if (!width.is_finite() || width == 0.0 || squared_divergence.is_subnormal())
+        && price_div.is_finite()
+        && size > 0.0
+        && size < 1.0
+    {
         let root_width = price_div.abs() * ((1.0 - size) * (1.0 + size)).sqrt() / size;
         return root_width * root_width;
     }
