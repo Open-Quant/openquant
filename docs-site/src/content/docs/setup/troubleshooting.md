@@ -477,8 +477,8 @@ Keep the first ZeroMQ error, notebook selection, worker count and exact SHA.
 Do not kill the process that owns a port without identifying it.
 
 If the parallel traceback has no notebook name, do not use the last `ok` line
-to identify the failed notebook. Workers print results in completion order. In
-the December 11 job, a startup exception escaped before a named result could be
+to identify the failed notebook. The runner prints results as workers finish.
+In the December 11 job, a startup exception escaped before a named result could be
 printed, so the log does not show which unreported notebooks started. Use
 `just notebooks-run --list` to find IDs, then use
 `just notebooks-run --check --jobs 1 --only NN` with an actual ID to check a
@@ -493,11 +493,11 @@ the same job and commit. Do not use artifact upload as a substitute for either:
 the upload runs even after a failure, and in-place execution can leave committed
 notebooks alongside fresh outputs.
 
-| Same main commit (`8f13dd6`), different scheduled runs | Execution | Committed-output comparison |
+| Same main commit (`8f13dd6`), different scheduled runs (UTC dates) | Execution | Committed-output comparison |
 | --- | --- | --- |
 | [December 11](https://github.com/Open-Quant/openquant/actions/runs/48681756931/job/149634164567) | Several notebooks ran before a loopback bind conflict; the kernel never replied to `kernel_info`. | Skipped. |
-| [December 12 (earlier)](https://github.com/Open-Quant/openquant/actions/runs/48907585334/job/150414392552) | All notebooks executed successfully. | Passed. |
-| [December 12 (later)](https://github.com/Open-Quant/openquant/actions/runs/49039083886/job/150840900425) | All notebooks executed successfully. | Passed. |
+| [December 12 (earlier)](https://github.com/Open-Quant/openquant/actions/runs/48907585334/job/150414392552) | All eligible notebooks executed successfully. | Passed. |
+| [December 12 (later)](https://github.com/Open-Quant/openquant/actions/runs/49039083886/job/150840900425) | All eligible notebooks executed successfully. | Passed. |
 
 The two successful jobs verify the committed outputs at that commit in those
 runs. They do not identify the port owner or prove the failure was fixed. If it
