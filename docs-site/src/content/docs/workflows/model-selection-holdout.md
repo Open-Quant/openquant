@@ -2,7 +2,7 @@
 title: Select a model and evaluate a chronological holdout
 description: Purged inner selection, training-only preprocessing, explicit refitting and one untouched classification holdout.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-09'
 audience:
   - quant-dev
   - platform-engineering
@@ -122,6 +122,60 @@ the holdout from all fits. They also verify that no retained training label over
 test label. The public splitter applies the configured embargo in addition to purging.
 These checks cannot discover future information hidden inside externally supplied features.
 
+## Audit whether an inner fold trains on later data
+
+Both splitters can pass a no-overlap check and still answer different questions.
+Compare the same middle fold on a small synthetic timeline. Every label lasts
+until the next label starts, so a shared endpoint counts as overlap.
+
+```python
+import numpy as np
+from openquant import cross_validation as cv
+
+t0 = 2 * np.arange(12)
+t1 = t0 + 2
+
+purged = cv.split_with_diagnostics(t0, t1, n_splits=3, pct_embargo=0.08)[1]
+forward = cv.walk_forward_split_with_diagnostics(
+    t0, t1, n_splits=3, pct_embargo=0.08, min_train_folds=1,
+)[0]
+
+assert forward["test_fold_id"] == purged["split_id"] == 1
+assert np.array_equal(purged["test_indices"], forward["test_indices"])
+test = purged["test_indices"]
+for name, fold in (("purged k-fold", purged), ("walk-forward", forward)):
+    train = fold["train_indices"]
+    assert fold["overlap_count_after_purge"] == 0
+    assert all(t1[i] < t0[j] or t1[j] < t0[i] for i in train for j in test)
+    later = train[t0[train] > t0[test].max()]
+    print(f"{name}: test {test.tolist()}, train {train.tolist()}, later {later.tolist()}")
+
+assert purged["purged_indices"].tolist() == [3, 8]
+assert purged["embargo_indices"].tolist() == [9]
+assert forward["purged_indices"].tolist() == [3]
+assert forward["embargo_indices"].tolist() == []
+assert np.all(t1[forward["train_indices"]] < t0[test].min())
+```
+
+```text
+purged k-fold: test [4, 5, 6, 7], train [0, 1, 2, 10, 11], later [10, 11]
+walk-forward: test [4, 5, 6, 7], train [0, 1, 2], later []
+```
+
+Purged k-fold permits rows 10 and 11 after the embargo; their label spans do not
+overlap the test fold. Walk-forward never considers those rows for training.
+Row 3 starts earlier but resolves exactly when the test starts, so neither
+splitter trains on it. With delayed or revised labels, a span's end alone is not
+evidence that its value was available then: record actual availability separately
+and check it before fitting.
+
+If inner selection must mimic historical refits, use the walk-forward splits
+in a separate candidate loop. `purged_search` builds purged k-fold internally
+and does not accept a splitter. Fit preprocessing inside each fold, select on
+development folds only, and keep the final holdout untouched until the refit.
+For a memory-bearing feature, also run the
+[same-split no-signal control](/modules/cross-validation/#features-with-memory-a-bias-purging-does-not-remove).
+
 ## Interpret and preserve the result
 
 `purged_search` fits a fresh estimator for each candidate/fold and averages fold scores with
@@ -132,10 +186,8 @@ candidate order, split protocol and any abandoned searches with the result.
 
 The chosen parameters are refitted on all eligible development rows, including newly fitted
 preprocessing. Only then is the reserved holdout scored. The inner CV score selected the
-winner and is not an independent estimate of its performance. Inner purged K-fold can train
-on rows later than an inner test fold; it is not walk-forward validation. Use an inner
-chronological procedure if that restriction is part of the study, and keep the same final
-holdout boundary.
+winner and is not an independent estimate of its performance. See the [inner-fold audit](#audit-whether-an-inner-fold-trains-on-later-data) before
+using its selection protocol for a historical refit study.
 
 This synthetic score is a demonstration, not a performance threshold or calibrated
 probability claim. The 20 adjacent holdout labels overlap and are not independent trials.
