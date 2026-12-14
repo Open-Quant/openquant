@@ -6,7 +6,9 @@ use openquant::sample_weights::{get_weights_by_return, get_weights_by_time_decay
 use openquant::sampling::{
     get_av_uniqueness_from_triple_barrier, get_ind_mat_average_uniqueness, get_ind_matrix,
 };
-use openquant::structural_breaks::{get_chu_stinchcombe_white_statistics, get_sadf, SadfLags};
+use openquant::structural_breaks::{
+    get_chow_type_stat, get_chu_stinchcombe_white_statistics, get_sadf, SadfLags,
+};
 use std::hint::black_box;
 
 fn fixture_series(n: usize) -> Vec<f64> {
@@ -16,6 +18,13 @@ fn fixture_series(n: usize) -> Vec<f64> {
             100.0 + 0.2 * (t / 9.0).sin() + 0.05 * (t / 17.0).cos() + 0.001 * t
         })
         .collect()
+}
+
+fn bench_chow(c: &mut Criterion) {
+    let log_prices: Vec<_> = fixture_series(1024).into_iter().map(f64::ln).collect();
+    c.bench_function("structural_breaks/chow_1024", |b| {
+        b.iter(|| black_box(get_chow_type_stat(black_box(&log_prices), 20).expect("chow")));
+    });
 }
 
 fn bench_csw_prefix(c: &mut Criterion) {
@@ -219,6 +228,7 @@ fn synthetic_events(n: usize) -> (Vec<(NaiveDateTime, NaiveDateTime)>, Vec<f64>)
 
 criterion_group!(
     perf_hotspots,
+    bench_chow,
     bench_csw_prefix,
     bench_sadf_sm_power,
     bench_bet_sizing_reserve_fit,

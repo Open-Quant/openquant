@@ -385,6 +385,9 @@ BENCH_DESCRIPTIONS = {
         "`sample_weights::get_weights_by_time_decay`: apply uniqueness-based decay to 700 "
         "synthetic events over 4,096 sorted bars."
     ),
+    "structural_breaks_chow_1024": (
+        "`structural_breaks::get_chow_type_stat` on 1,024 synthetic log prices, minimum window 20"
+    ),
     "structural_breaks_csw_prefix_1024": (
         "`structural_breaks::get_chu_stinchcombe_white_statistics`, two-sided test "
         "on 1,024 synthetic prices"

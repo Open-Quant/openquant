@@ -561,3 +561,52 @@ fn chow_oversized_min_length_keeps_empty_result_contract() {
     }
     assert_eq!(get_chow_type_stat(&y, 1).unwrap().len(), 2);
 }
+
+#[test]
+fn chow_reused_columns_match_legacy_matrix_regression() {
+    let mut cases = vec![
+        vec![],
+        vec![1.0],
+        vec![1.0; 7],
+        vec![0.0; 9],
+        vec![1.0, f64::INFINITY, 1.0, 2.0, 0.0],
+        vec![f64::NAN, 1.0, -0.0, 0.0, 3.0],
+        vec![f64::MAX, -f64::MAX, 1.0, f64::MIN_POSITIVE],
+    ];
+    for n in [2, 3, 7, 8, 9, 16, 33, 64, 101] {
+        cases.push((0..n).map(|i| (f64::from(i) * 0.81).sin() + f64::from(i) * 0.01).collect());
+    }
+    for y in cases {
+        let diffs: Vec<_> = y.windows(2).map(|w| vec![w[1] - w[0]]).collect();
+        for min in 0..=y.len() / 2 + 1 {
+            let expected: Result<Vec<_>, _> = (min..y.len().saturating_sub(min))
+                .map(|k| {
+                    let x: Vec<_> = y
+                        .windows(2)
+                        .enumerate()
+                        .map(|(i, w)| vec![if i < k { 0.0 } else { w[0] }])
+                        .collect();
+                    let (b, v) = _get_betas(&x, &diffs)?;
+                    Ok::<_, StructuralBreakError>(b[0] / v[0][0].sqrt())
+                })
+                .collect();
+            match (get_chow_type_stat(&y, min), expected) {
+                (Ok(actual), Ok(expected)) => {
+                    assert_eq!(actual.len(), expected.len());
+                    for (a, e) in actual.into_iter().zip(expected) {
+                        assert!(
+                            a.to_bits() == e.to_bits() || (a.is_nan() && e.is_nan()),
+                            "n={}, min={min}: {a} != {e}",
+                            y.len()
+                        );
+                    }
+                }
+                (
+                    Err(StructuralBreakError::InputTooShort),
+                    Err(StructuralBreakError::InputTooShort),
+                ) => {}
+                pair => panic!("mismatched result: {pair:?}"),
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@ title: "Performance"
 description: "Committed criterion and Python benchmark results, what each benchmark measures, and how CI gates regressions."
 status: generated
 generated_from: "benchmarks/"
-last_generated: '2026-12-13'
+last_generated: '2026-12-14'
 audience:
   - quant-dev
   - platform-engineering
@@ -70,6 +70,7 @@ The script's `--baseline` compares function names and mean times only, without a
 | `sampling_get_av_uniqueness_from_triple_barrier` | 35% |
 | `sampling_get_ind_mat_average_uniqueness` | 35% |
 | `structural_breaks_csw_prefix_1024` | 35% |
+| `structural_breaks_chow_1024` | 35% |
 | `sample_weights_return_4096_700` | 35% |
 | `sample_weights_time_decay_4096_700` | 35% |
 | `etf_trick_series_8_constant` | 35% |
