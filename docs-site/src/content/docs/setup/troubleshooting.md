@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Symptom, cause and fix for the failures you actually hit building OpenQuant.
 status: authored
-last_authored: '2026-12-13'
+last_authored: '2026-12-14'
 audience:
   - quant-dev
   - platform-engineering
@@ -348,15 +348,17 @@ policy is under discussion in [#279](https://github.com/Open-Quant/openquant/iss
 
 **Symptom** — `cargo test` sits on `test_sadf_test` for a long time.
 
-**Cause** — it is not stalled. The test is annotated in
+**Cause** — this case is deliberately slow; a quiet terminal alone does not
+establish a hang. The test is annotated in
 `crates/openquant/tests/structural_breaks.rs`:
 
 ```rust
 #[ignore = "long-running hotspot; run explicitly with `cargo test -p openquant --test structural_breaks test_sadf_test -- --ignored`"]
 ```
 
-It is excluded from the default run, so if you are seeing it you passed
-`--ignored` or `--include-ignored`.
+It is excluded from the default run. A line ending in `... ignored` means the
+test was listed, not executed. If it is actually running, inspect the launcher
+for `--ignored` or `--include-ignored`, including flags added by a recipe.
 
 **Fix** — use the fast path for iteration and run the slow test
 deliberately:
@@ -366,8 +368,11 @@ cargo test --workspace --lib --tests --all-features -- --skip test_sadf_test
 cargo test -p openquant --test structural_breaks test_sadf_test -- --ignored
 ```
 
-**Status: reproduced** (the `#[ignore]` annotation and its reason string
-are verbatim from the test file).
+See [Rust check scopes](/setup/local-build/#match-the-rust-check-to-the-evidence-you-need)
+before using a fast-run result as verification for a structural-break change.
+
+**Source-checked** — the test annotation and selection flags above match the
+integration test and the current recipes.
 
 ## An optional pandas or scikit-learn import fails
 
