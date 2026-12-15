@@ -27,8 +27,8 @@ export function assertDocumentedOutput(page, stdout) {
     }
   }
   assert.ok(!fence, 'The ETF page contains an unclosed code fence.');
-  assert.ok(blocks.length > 0 && blocks.every((block) => block.trim().length > 0),
-    'The ETF page must contain nonempty expected-output blocks.');
+  assert.ok(blocks.length === 2 && blocks.every((block) => block.trim().length > 0),
+    'The ETF page must contain exactly two output blocks (basket NAV and futures roll), both nonempty.');
   assert.equal(normalize(stdout), blocks.join('\n\n'),
     'Executed ETF output differs from its documentation. Check the source and page together.');
 }

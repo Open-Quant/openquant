@@ -41,10 +41,19 @@ test('rejects additional trailing blank lines in output or documentation', () =>
 test('compares tilde and longer Markdown fences instead of ignoring them', () => {
   assert.doesNotThrow(() => assertDocumentedOutput(page.replaceAll('```', '~~~~'), output));
   assert.doesNotThrow(() => assertDocumentedOutput(page.replaceAll('```', '````'), output));
-  assert.throws(() => assertDocumentedOutput(`${page}\n~~~text\nextra\n~~~\n`, output), /differs/);
+  assert.throws(() => assertDocumentedOutput(`${page}\n~~~text\nextra\n~~~\n`, output), /two output blocks/);
 });
 
 test('does not mistake a nested fence example inside a code block for output', () => {
   const nested = `${page}\n\`\`\`\`markdown\n\`\`\`text\nnot output\n\`\`\`\n\`\`\`\`\n`;
   assert.doesNotThrow(() => assertDocumentedOutput(nested, output));
+});
+
+test('rejects a roll transcript removed from both page and program', () => {
+  const navOnly = page.slice(0, page.indexOf('\n\nA second example.')) + '\n';
+  assert.throws(() => assertDocumentedOutput(navOnly, output.split('\n\n')[0] + '\n'), /two output blocks/);
+});
+
+test('rejects an extra transcript added to both page and program', () => {
+  assert.throws(() => assertDocumentedOutput(page + '\n~~~text\nextra\n~~~\n', output + '\nextra\n'), /two output blocks/);
 });

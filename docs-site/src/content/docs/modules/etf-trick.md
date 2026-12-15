@@ -2,7 +2,7 @@
 title: "etf_trick"
 description: "Turn a rebalanced basket of futures, or a single rolled contract, into one continuous series whose changes are achievable PnL."
 status: authored
-last_authored: '2026-12-07'
+last_authored: '2026-12-15'
 audience:
   - quant-dev
   - platform-engineering
@@ -245,7 +245,9 @@ cargo run --quiet --locked -p openquant --example docs_etf_trick
 ```
 
 The [ETF output check](/setup/local-build/#check-the-four-rust-only-illustrations-and-etf-output)
-compares both blocks with the program's stdout. The roll figure is an independent
+requires exactly two nonempty `text` output blocks, in this order: the basket NAV,
+then the futures roll. Keep unrelated plain-text examples out of those fences.
+The check compares those blocks with the program's stdout. The roll figure is an independent
 calculation, not captured program output. Backward-adjusted closes are analytical
 values, not historical execution prices; use the original contract quotes for
 fills and price-based execution costs.
