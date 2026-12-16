@@ -2,7 +2,7 @@
 title: Quickstart
 description: Build OpenQuant from source, run a synthetic pipeline and interpret its output.
 status: authored
-last_authored: '2026-12-06'
+last_authored: '2026-12-16'
 audience:
   - quant-dev
   - platform-engineering
@@ -43,6 +43,11 @@ Do not `pip install openquant`: that name belongs to an unrelated project.
 See [release status](/project/governance/#versioning-and-releases) if you want
 to use a packaged release instead. To validate an already-built candidate without
 compiling locally, use the [packaged wheel checks](/setup/python-bindings/#test-a-ci-wheel-without-compiling-locally).
+
+The commands below show the macOS/Linux interpreter path. On native Windows
+(PowerShell), replace `.venv/bin/python` with `./.venv/Scripts/python.exe` in
+every `uv run` command, including the examples later on this page. Keep
+`--no-sync` after the explicit build so subsequent commands don't rebuild it.
 
 ```bash
 uv venv --python 3.13 .venv
