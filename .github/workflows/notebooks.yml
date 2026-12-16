@@ -79,6 +79,8 @@ jobs:
       # --no-install-project: the extension is built once, by maturin below.
       - name: Install dev dependencies (nbclient, ipykernel, matplotlib)
         run: uv sync --locked --group dev --no-install-project
+      - name: Test notebook runner failure reporting
+        run: uv run --no-sync python -m unittest discover -s notebooks/python/scripts
       # Release, not debug: runbooks 10 and 13 spent over three minutes each in
       # debug Rust. The committed outputs still compare as unchanged.
       - name: Build + install the openquant extension (release)

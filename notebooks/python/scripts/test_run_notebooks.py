@@ -34,5 +34,20 @@ class NotebookFailureReportTests(unittest.TestCase):
                 ])
                 self.assertEqual(runner._report(results), 1)
                 self.assertIn("--- 01_startup.ipynb: failed", output.getvalue())
+                self.assertIn("Traceback (most recent call last):", output.getvalue())
                 self.assertIn("OSError:", output.getvalue())
                 self.assertIn("Address already in use", output.getvalue())
+
+    def test_cell_error_keeps_notebook_specific_diagnostic(self):
+        path = Path("01_cell.ipynb")
+        message = "01_cell.ipynb failed; partial output at 01_cell.ipynb"
+        with (
+            patch.object(runner, "_warm_matplotlib"),
+            patch.object(runner, "execute_notebook", side_effect=runner.NotebookExecutionError(message)),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            results = runner.execute_all([path], None, Path("figures"), 1, 1)
+            self.assertEqual([(r.name, r.status) for r in results], [(path.name, "failed")])
+            self.assertEqual(runner._report(results), 1)
+            self.assertIn(message, output.getvalue())
+            self.assertNotIn("Traceback (most recent call last):", output.getvalue())
