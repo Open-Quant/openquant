@@ -20,7 +20,8 @@ For packaged releases, check [release status](/project/governance/#versioning-an
 Before you start: [Prerequisites](/setup/prerequisites/). You need a Rust
 toolchain, a linker, and `uv`.
 
-The commands use macOS/Linux paths. In native PowerShell, use
+The commands use macOS/Linux paths, including in WSL2, the documented Windows
+setup. If you already have a native Windows toolchain configured, use
 `./.venv/Scripts/python.exe` for `.venv/bin/python` and
 `./.venv-wheel-check/Scripts/python.exe` for `.venv-wheel-check/bin/python`.
 Join shell commands wrapped with `\` onto one line, removing the continuation
