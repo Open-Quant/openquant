@@ -34,9 +34,11 @@ so the examples and extension use the same revision. Open work is tracked in
 Requires a Rust toolchain (pinned by `rust-toolchain.toml`), Python 3.11+ and
 [`uv`](https://docs.astral.sh/uv/).
 
-On native Windows (PowerShell), use `./.venv/Scripts/python.exe` instead of
-`.venv/bin/python` in the two `uv run` commands. See the
-[Windows prerequisites](https://open-quant.github.io/openquant/setup/prerequisites/#windows).
+The [Windows setup guide](https://open-quant.github.io/openquant/setup/prerequisites/#windows)
+uses WSL2. If you already have a native Windows toolchain configured, use
+`./.venv/Scripts/python.exe` instead of `.venv/bin/python` in both `uv run`
+commands. In Windows PowerShell 5.1, run `git clone` and `cd openquant` as
+separate commands, proceeding only if the clone succeeds.
 
 ```bash
 git clone https://github.com/Open-Quant/openquant.git && cd openquant
