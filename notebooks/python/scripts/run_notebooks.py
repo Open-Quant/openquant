@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -202,6 +203,9 @@ def _execute_one(path: Path, out: Path, timeout: int, env: dict[str, str]) -> Re
         execute_notebook(path, out, timeout=timeout, env=env)
     except NotebookExecutionError as exc:
         return Result(path.name, "failed", time.monotonic() - started, str(exc))
+    except Exception:
+        # Kernel startup and other notebook-level failures may happen before any cell runs.
+        return Result(path.name, "failed", time.monotonic() - started, traceback.format_exc())
     return Result(path.name, "ok", time.monotonic() - started)
 
 
