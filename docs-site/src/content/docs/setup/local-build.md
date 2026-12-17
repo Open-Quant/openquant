@@ -2,7 +2,7 @@
 title: Local Build Setup
 description: Build the Rust core, run its tests, and run the documentation quality gates.
 status: authored
-last_authored: '2026-12-04'
+last_authored: '2026-12-14'
 audience:
   - quant-dev
   - platform-engineering
@@ -34,6 +34,21 @@ you have touched `structural_breaks`:
 ```bash
 cargo test -p openquant --test structural_breaks test_sadf_test -- --ignored
 ```
+
+### Match the Rust check to the evidence you need
+
+| Question | Command from the repository root | Scope |
+| --- | --- | --- |
+| Did the regular Rust tests pass? | `just test-fast` | Workspace library and integration tests with all features. No doctests; ignored tests are not exercised. |
+| Do the public Rust API documentation examples pass? | `cargo test -p openquant --doc` | The same crate doctests the separate CI step runs. This is not the site’s Rust snippet or ETF output check. |
+| Did the long SADF regression run? | `just test-slow` | Runs the named ignored integration test above, not the other ignored tests. |
+| What does the nightly Rust suite cover? | `just test-nightly` | Includes ignored tests except the known findings selected by [the skip-list script](https://github.com/Open-Quant/openquant/blob/main/scripts/ci/finding_skip_args.py). The nightly workflow has other steps beyond this recipe. |
+
+For a PR receipt, record which command or named job step ran, the tested revision,
+and any ignored or filtered tests relevant to the change. A passing fast run does
+not establish that the long regression ran. The `--no-fail-fast` in the nightly
+recipe lets Cargo continue to other test targets after one fails; it does not turn
+a failure into a pass.
 
 Lint and format, mirroring the `lint` recipe in the `justfile`:
 
