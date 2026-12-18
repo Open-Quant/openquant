@@ -9,6 +9,7 @@
   "sampling_get_av_uniqueness_from_triple_barrier",
   "sampling_get_ind_mat_average_uniqueness",
   "structural_breaks_csw_prefix_1024",
+  "structural_breaks_chow_1024",
   "sample_weights_return_4096_700",
   "sample_weights_time_decay_4096_700",
   "etf_trick_series_8_constant",
