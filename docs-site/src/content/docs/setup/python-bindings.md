@@ -2,7 +2,7 @@
 title: Python Bindings Setup
 description: Build the PyO3 extension, install it into a virtual environment, and prove it imports.
 status: authored
-last_authored: '2026-12-06'
+last_authored: '2026-12-18'
 audience:
   - quant-dev
   - platform-engineering
@@ -19,6 +19,14 @@ For packaged releases, check [release status](/project/governance/#versioning-an
 
 Before you start: [Prerequisites](/setup/prerequisites/). You need a Rust
 toolchain, a linker, and `uv`.
+
+The commands use macOS/Linux paths, including in WSL2, the documented Windows
+setup. If you already have a native Windows toolchain configured, use
+`./.venv/Scripts/python.exe` for `.venv/bin/python` and
+`./.venv-wheel-check/Scripts/python.exe` for `.venv-wheel-check/bin/python`.
+Join shell commands wrapped with `\` onto one line, removing the continuation
+backslash. The dependency-floor rehearsal explicitly requires Linux; that
+section is not a Windows recipe.
 
 ## Setup
 
