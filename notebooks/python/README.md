@@ -76,12 +76,22 @@ with `--only` does not perform the full figure-directory comparison.
 
 The configured [notebook workflow](../../.github/workflows/notebooks.yml) runs
 `just notebooks-run` for matching pull-request/main-push paths, nightly and on manual dispatch.
-It uploads executed notebooks and figures, then runs `just notebooks-verify`. The latter
+It uploads executed notebooks and figures even if execution fails. Check **Execute every notebook**
+and **Committed outputs are up to date** separately at the exact commit. A skipped comparison
+leaves output parity unverified; an artifact alone may contain incomplete outputs. `just notebooks-verify`
 compares files already on disk; it does not execute notebooks. Comparison rounds decimal numbers in output text
 to four significant digits and ignores stderr, raster-image bytes, execution counts, cell IDs
 and metadata. Full `--check` or `notebooks-verify` comparisons also check exported SVGs after normalization. Passing comparison
 therefore does not certify every metadata field or rendered pixel. **If you change a notebook or anything it calls, run
 `just notebooks-run` and commit the notebooks and figures.**
+
+### Triage a failed notebook check
+
+Start with `just notebooks-run --check --only 01` to test one kernel and compare that notebook
+without rewriting the checked-in notebook. It does not check exported SVG parity or run the other notebooks.
+A failure before the first cell is not stale output or a failing research assertion: save the first
+startup error and see [kernel startup troubleshooting](../../docs-site/src/content/docs/setup/troubleshooting.md#a-notebook-fails-before-its-first-cell).
+If execution succeeds but comparison reports `stale`, inspect the diff before regenerating anything.
 
 One notebook, with the lower-level script:
 
