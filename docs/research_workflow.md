@@ -49,9 +49,11 @@ uv run --no-sync --python .venv/bin/python python experiments/run_pipeline.py --
 uv run --no-sync --python .venv/bin/python python experiments/run_pipeline.py --config experiments/configs/futures_oil_baseline.toml --grid-config experiments/configs/futures_oil_grid.toml --out experiments/artifacts/grid-review-001
 ```
 
-Replace these example directory names if they already exist. The CLI writes to
-configuration-hashed child directories and can overwrite a prior run at the same
-root. The hash is not a unique execution identifier. See the
+The CLI writes to a named, configuration-hashed child directory. The output
+root can already exist, but the CLI refuses to overwrite the generated child.
+To repeat the same configuration without disturbing the earlier artifacts,
+choose a different `--out` root. The hash identifies a configuration, not an
+execution. See the
 [artifact readback example](../docs-site/src/content/docs/examples/catalog.md#run-a-configuration-grid-and-read-its-artifacts)
 for manifest and row-alignment checks.
 
