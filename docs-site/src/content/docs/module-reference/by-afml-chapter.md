@@ -1,8 +1,8 @@
 ---
 title: By AFML Chapter
 description: Map AFML concepts to concrete OpenQuant modules and workflows.
-status: reviewed
-last_validated: '2026-08-30'
+status: authored
+last_authored: '2026-12-24'
 audience:
   - quant-dev
   - platform-engineering
@@ -33,7 +33,7 @@ Triple-barrier labeling converts filtered events into ML labels with controlled 
 
 ### Chapter 4: Sample Weights and Uniqueness
 
-Overlapping labels violate IID assumptions. Sequential bootstrap and uniqueness weighting correct for this by measuring and accounting for label overlap.
+Overlapping labels share observations; sequential bootstrap and uniqueness weighting measure and account for overlap but do not make labels independent.
 
 - [`sampling`](/modules/sampling/) — indicator matrix and sequential bootstrap. **Entry point for overlap-aware sampling.**
 - [`sample_weights`](/modules/sample-weights/) — uniqueness and time-decay weighting
@@ -41,7 +41,7 @@ Overlapping labels violate IID assumptions. Sequential bootstrap and uniqueness 
 
 ### Chapter 5: Fractional Differentiation
 
-Fractional differencing finds the minimum transformation order that achieves stationarity while preserving predictive long-memory in price series.
+Fractional differencing trades off stationarity evidence and memory retention; choose the order using tests on training data, not a guaranteed minimum.
 
 - [`fracdiff`](/modules/fracdiff/) — FFD and standard fractional differencing. **Entry point.**
 
@@ -84,7 +84,7 @@ Backtesting is a scenario sanity check, not a performance estimator. CPCV provid
 
 ### Chapter 13: Synthetic Backtesting
 
-Selecting trading rules on a single historical path overfits. Synthetic path ensembles from calibrated O-U processes test rule robustness.
+Selecting trading rules on a single historical path risks overfitting. Synthetic path ensembles from calibrated O-U processes assess robustness conditional on that fitted model.
 
 - [`synthetic_backtesting`](/modules/synthetic-backtesting/) — O-U calibration, PT/SL mesh search, stability diagnostics
 
@@ -100,7 +100,7 @@ Strategy risk (probability of failing a Sharpe target) is distinct from portfoli
 
 ### Chapter 16: Portfolio Construction
 
-Hierarchical methods (HRP, HCAA) avoid covariance inversion fragility. CLA solves constrained mean-variance problems exactly.
+Hierarchical methods (HRP, HCAA) avoid covariance inversion fragility. CLA traces a bounded mean-variance efficient frontier using numerical tolerances.
 
 - [`hrp`](/modules/hrp/) — Hierarchical Risk Parity
 - [`hcaa`](/modules/hcaa/) — Hierarchical Clustering Asset Allocation
@@ -110,7 +110,7 @@ Hierarchical methods (HRP, HCAA) avoid covariance inversion fragility. CLA solve
 
 ### Chapters 17-19: Microstructure, Dependence, and Regime Detection
 
-Microstructure features capture liquidity and order-flow dynamics invisible in OHLC bars. Structural break detection flags regime changes that invalidate model assumptions.
+Microstructure features capture liquidity and order-flow dynamics invisible in OHLC bars. Structural break tests flag evidence of possible regime changes; they do not establish that a specific model is invalid.
 
 - [`structural_breaks`](/modules/structural-breaks/) — Chow, CUSUM variants, SADF bubble detection
 - [`microstructural_features`](/modules/microstructural-features/) — Kyle/Amihud impact, VPIN, entropy
