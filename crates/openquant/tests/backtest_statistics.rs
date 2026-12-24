@@ -100,7 +100,12 @@ fn overflowed_same_sign_concentration() {
     for sign in [1.0, -1.0] {
         let equal = [sign * f64::MAX; 4];
         assert_eq!(bets_concentration(&equal).unwrap(), 0.0);
-        let values = [sign * f64::MAX, sign * (f64::MAX * 0.5), sign * (f64::MAX * 0.25), -sign * 0.0];
+        let values = [
+            sign * f64::MAX,
+            sign * (f64::MAX * 0.5),
+            sign * (f64::MAX * 0.25),
+            -sign * 0.0,
+        ];
         let actual = bets_concentration(&values).unwrap();
         // Relative magnitudes 4:2:1:0; HHI = 21/49 = 3/7, normalized = 5/21.
         assert!((actual - 5.0 / 21.0).abs() < 1e-15, "{actual}");
