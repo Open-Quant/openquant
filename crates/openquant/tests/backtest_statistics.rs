@@ -96,6 +96,35 @@ fn test_bets_concentration() {
 }
 
 #[test]
+fn overflowed_same_sign_concentration() {
+    for sign in [1.0, -1.0] {
+        let equal = [sign * f64::MAX; 4];
+        assert_eq!(bets_concentration(&equal).unwrap(), 0.0);
+        let values = [sign * f64::MAX, sign * (f64::MAX * 0.5), sign * (f64::MAX * 0.25), -sign * 0.0];
+        let actual = bets_concentration(&values).unwrap();
+        // Relative magnitudes 4:2:1:0; HHI = 21/49 = 3/7, normalized = 5/21.
+        assert!((actual - 5.0 / 21.0).abs() < 1e-15, "{actual}");
+    }
+}
+#[test]
+fn ordinary_concentration_preserved() {
+    assert_eq!(bets_concentration(&[1.0; 4]), Some(0.0));
+    assert_eq!(bets_concentration(&[1.0, 0.0, 0.0]), Some(1.0));
+    assert!(bets_concentration(&[0.0; 4]).is_none());
+    assert!(bets_concentration(&[1.0, 2.0]).is_none());
+    assert!(bets_concentration(&[f64::INFINITY, 1.0, 0.0]).unwrap().is_nan());
+    assert!(bets_concentration(&[f64::NAN, 1.0, 0.0]).unwrap().is_nan());
+    assert!(bets_concentration(&[0.0, -0.0, 0.0, -0.0]).is_none());
+    assert_eq!(bets_concentration(&[2.0, -1.0, 1.0]), Some(1.75));
+    // The mixed-sign overflow path remains unchanged; this patch does not
+    // redefine concentration for signed portfolios.
+    assert_eq!(
+        bets_concentration(&[f64::MAX, f64::MAX, -f64::MAX, 0.0]),
+        Some(-1.0 / 3.0)
+    );
+}
+
+#[test]
 fn test_all_bets_concentration() {
     let series = load_dollar_bar_sample();
     let logret = log_returns(&series);
