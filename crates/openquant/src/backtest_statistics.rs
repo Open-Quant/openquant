@@ -192,6 +192,9 @@ pub fn all_bets_concentration(
         while day <= end {
             let cnt = per_day.get(&day).copied().unwrap_or(0) as f64;
             counts.push(cnt);
+            if day == end {
+                break;
+            }
             day = day.succ_opt().unwrap();
         }
         bets_concentration(&counts)

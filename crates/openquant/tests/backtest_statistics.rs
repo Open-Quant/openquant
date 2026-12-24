@@ -207,3 +207,27 @@ fn identical_trial_sharpes_have_zero_deflation_benchmark() {
         }
     }
 }
+
+#[test]
+fn concentration_includes_the_last_representable_calendar_day() {
+    let last = NaiveDate::MAX.and_hms_opt(23, 59, 59).unwrap();
+    assert_eq!(all_bets_concentration(&[(last, 1.0)]), (None, None, None));
+    let first = (NaiveDate::MAX - Duration::days(2)).and_hms_opt(0, 0, 0).unwrap();
+    let rows = [(first, 1.0), (first, 1.0), (last, 1.0)];
+    let (pos, neg, time) = all_bets_concentration(&rows);
+    assert!(pos.unwrap().abs() < 1e-12);
+    assert_eq!(neg, None);
+    // Counts [2, 0, 1], HHI 5/9, normalized (5/9 - 1/3)/(1 - 1/3) = 1/3.
+    assert!((time.unwrap() - 1.0 / 3.0).abs() < 1e-12);
+}
+
+#[test]
+fn concentration_ordinary_and_minimum_calendar_day_controls() {
+    assert_eq!(all_bets_concentration(&[]), (None, None, None));
+    for start in [NaiveDate::MIN, NaiveDate::from_ymd_opt(2024, 2, 28).unwrap()] {
+        let first = start.and_hms_opt(0, 0, 0).unwrap();
+        let last = first + Duration::days(2);
+        let (_, _, time) = all_bets_concentration(&[(first, 1.0), (first, 1.0), (last, 1.0)]);
+        assert!((time.unwrap() - 1.0 / 3.0).abs() < 1e-12);
+    }
+}
