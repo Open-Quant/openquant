@@ -2,7 +2,7 @@
 title: Find an API by task
 description: Choose a Python wrapper, native binding, or Rust API for a concrete research task.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-24'
 audience:
   - quant-dev
   - platform-engineering
