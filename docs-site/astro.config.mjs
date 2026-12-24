@@ -148,7 +148,6 @@ export default defineConfig({
               collapsed: true,
               items: [
                 { slug: 'modules/labeling' },
-                { slug: 'modules/bet-sizing' },
               ],
             },
             {
@@ -179,9 +178,10 @@ export default defineConfig({
               ],
             },
             {
-              label: 'Ch 10–12: Backtesting',
+              label: 'Ch 10–13: Bet Sizing & Backtesting',
               collapsed: true,
               items: [
+                { slug: 'modules/bet-sizing' },
                 { slug: 'modules/backtesting-engine' },
                 { slug: 'modules/synthetic-backtesting' },
               ],
