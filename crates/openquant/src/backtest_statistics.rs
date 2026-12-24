@@ -152,8 +152,24 @@ pub fn bets_concentration(returns: &[f64]) -> Option<f64> {
     if sum == 0.0 {
         return None;
     }
-    let weights: Vec<f64> = returns.iter().map(|r| r / sum).collect();
-    let hhi: f64 = weights.iter().map(|w| w * w).sum();
+    // Same-sign finite returns can overflow their sum, even though their normalized
+    // shares are all bounded. Rescale only this exceptional path.
+    let hhi: f64 = if sum.is_infinite()
+        && returns.iter().all(|r| r.is_finite() && (*r == 0.0 || r.signum() == sum.signum()))
+    {
+        let scale = returns.iter().map(|r| r.abs()).fold(0.0_f64, f64::max);
+        let scaled_sum: f64 = returns.iter().map(|r| r / scale).sum();
+        returns
+            .iter()
+            .map(|r| {
+                let w = (r / scale) / scaled_sum;
+                w * w
+            })
+            .sum()
+    } else {
+        let weights: Vec<f64> = returns.iter().map(|r| r / sum).collect();
+        weights.iter().map(|w| w * w).sum()
+    };
     let n = returns.len() as f64;
     let adj = (hhi - 1.0 / n) / (1.0 - 1.0 / n);
     Some(adj)
