@@ -461,7 +461,7 @@ pub fn evaluate_rule_on_paths(
         holding_steps.push(hold as f64);
     }
 
-    let mean_return = terminal_returns.iter().sum::<f64>() / terminal_returns.len() as f64;
+    let mean_return = stats::mean(&terminal_returns).unwrap_or(0.0);
     let std_return = std_dev(&terminal_returns);
     let sharpe =
         if std_return > 0.0 { mean_return / std_return * annualization_factor.sqrt() } else { 0.0 };
