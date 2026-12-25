@@ -64,8 +64,8 @@ pub fn timing_of_flattening_and_flips(
         if curr == 0.0 && prev != 0.0 {
             flattenings.push(target_positions[i].0);
         }
-        let mult = curr * prev;
-        if mult < 0.0 {
+        // Compare signs directly: tiny opposite-sign positions may multiply to -0.0.
+        if (prev < 0.0 && curr > 0.0) || (prev > 0.0 && curr < 0.0) {
             flips.push(target_positions[i].0);
         }
     }
