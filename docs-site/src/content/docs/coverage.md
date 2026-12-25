@@ -30,7 +30,7 @@ the page; `--check` ignores date-only drift. It does not update `last_authored` 
 provide a new review stamp.
 
 <!-- coverage:begin:measured -->
-Numbers below were regenerated on **2026-11-07**.
+Numbers below were regenerated on **2026-12-25**.
 <!-- coverage:end:measured -->
 
 ## Documentation status
@@ -44,8 +44,8 @@ not independently verified review evidence.
 |---|---|---|
 | `generated` | 4 | Emitted by a script from its declared source; no human review claimed. |
 | `draft` | 0 | Hand-written, known incomplete. Claims nothing. |
-| `authored` | 71 | Written against the code; does not establish executed examples or human review. |
-| `reviewed` | 1 | A human read the page end to end. |
+| `authored` | 72 | Written against the code; does not establish executed examples or human review. |
+| `reviewed` | 0 | A human read the page end to end. |
 | `validated` | 0 | Reviewed *and* checked against the code. |
 | **Total** | **76** | |
 <!-- coverage:end:status-tally -->
