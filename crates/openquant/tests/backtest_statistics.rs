@@ -64,6 +64,18 @@ fn test_timing_of_flattening_and_flips() {
 }
 
 #[test]
+fn test_timing_of_flips_at_tiny_nonzero_positions() {
+    let dates = dates(3, "2000-01-01", 1);
+    for magnitude in [1.0, 1e-200] {
+        for sign in [1.0, -1.0] {
+            let positions = [sign * magnitude, -sign * magnitude, -sign * magnitude];
+            let series: Vec<_> = dates.iter().copied().zip(positions).collect();
+            assert_eq!(timing_of_flattening_and_flips(&series), vec![dates[1], dates[2]]);
+        }
+    }
+}
+
+#[test]
 fn test_average_holding_period() {
     let dates = dates(10, "2000-01-01", 1);
     let hold_positions = [0.0, 1.0, 1.0, -1.0, -1.0, 0.0, 0.0, 2.0, 2.0, 0.0];
