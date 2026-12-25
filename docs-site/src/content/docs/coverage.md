@@ -2,7 +2,7 @@
 title: Coverage Dashboard
 description: What is documented, what is not, and the commands that produce those numbers.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-25'
 audience:
   - quant-dev
   - platform-engineering
