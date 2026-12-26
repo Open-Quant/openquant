@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
-from ._estimator import _positive_proba
+from ._estimator import _positive_proba, _prepare
 from .cross_validation import _label_spans, purged_kfold_splits
 
 _fi = _core.feature_importance
@@ -209,21 +209,6 @@ def _fit(estimator: Any, x: np.ndarray, y: np.ndarray, weight: np.ndarray | None
     else:
         model.fit(x, y, sample_weight=weight)
     return model
-
-
-def _prepare(
-    X: Any, y: Any, sample_weight: Any
-) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
-    x = np.asarray(X, dtype=np.float64)
-    if x.ndim != 2:
-        raise ValueError(f"X must have shape (n_samples, n_features), got {x.shape}")
-    yv = np.asarray(y, dtype=np.float64)
-    if yv.shape != (len(x),):
-        raise ValueError(f"y must have {len(x)} values, got shape {yv.shape}")
-    w = None if sample_weight is None else np.asarray(sample_weight, dtype=np.float64)
-    if w is not None and w.shape != (len(x),):
-        raise ValueError(f"sample_weight must have {len(x)} values, got shape {w.shape}")
-    return x, yv, w
 
 
 def mean_decrease_accuracy(

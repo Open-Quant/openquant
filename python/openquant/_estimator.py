@@ -57,3 +57,19 @@ def _positive_proba(model: Any, x: np.ndarray) -> np.ndarray:
         # A valid one-class model trained only on class 0 has no positive column.
         return np.zeros(len(x))
     return p[:, int(np.flatnonzero(classes == 1)[0])]
+
+
+def _prepare(
+    X: Any, y: Any, sample_weight: Any
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """Convert inputs to float arrays and validate their shapes."""
+    x = np.asarray(X, dtype=np.float64)
+    if x.ndim != 2:
+        raise ValueError(f"X must have shape (n_samples, n_features), got {x.shape}")
+    yv = np.asarray(y, dtype=np.float64)
+    if yv.shape != (len(x),):
+        raise ValueError(f"y must have {len(x)} values, got shape {yv.shape}")
+    w = None if sample_weight is None else np.asarray(sample_weight, dtype=np.float64)
+    if w is not None and w.shape != (len(x),):
+        raise ValueError(f"sample_weight must have {len(x)} values, got shape {w.shape}")
+    return x, yv, w

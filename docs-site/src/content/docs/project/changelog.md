@@ -3,7 +3,7 @@ title: "Changelog"
 description: "Notable changes to OpenQuant, rendered from CHANGELOG.md."
 status: generated
 generated_from: "CHANGELOG.md"
-last_generated: '2026-11-21'
+last_generated: '2026-12-26'
 audience:
   - quant-dev
   - platform-engineering
@@ -43,6 +43,7 @@ file disagree).
 
 ### Changed
 
+- Python: consolidate data, screening and estimator helpers, retain current validation rules, correct binding documentation, and extend regression coverage. ([#276](https://github.com/Open-Quant/openquant/pull/276))
 - Feature-diagnostic purged folds replace pairwise overlap scans with an equivalent closed-window scan for row-indexed intervals.
 
 - `util::fast_ewma`: speed up `ewma` about 20× (window 64, 100,000 values) by no longer computing `(1 - alpha)^i` weight terms once they are too small to change the weight; results are unchanged bit for bit.
