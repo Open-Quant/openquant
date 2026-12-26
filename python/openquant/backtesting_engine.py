@@ -164,7 +164,8 @@ def assemble_cpcv_paths(
         for g in group:
             if not 0 <= g < n_groups:
                 raise ValueError(f"split {i} tests fold {g}, outside 0..{n_groups}")
-            folds[g] = test if folds[g] is None else np.intersect1d(folds[g], test)
+            previous = folds[g]
+            folds[g] = test if previous is None else np.intersect1d(previous, test)
     fold_samples = [f for f in folds if f is not None]
     if len(fold_samples) != n_groups:
         raise ValueError("every fold must be tested by at least one split")
