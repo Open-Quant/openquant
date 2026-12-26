@@ -107,12 +107,14 @@ pub fn average_holding_period(target_positions: &[(NaiveDateTime, f64)]) -> Opti
         let prev_pos = target_positions[i - 1].1;
         let diff = position_diff[i];
         let curr_pos = target_positions[i].1;
-        if diff * prev_pos >= 0.0 && curr_pos != 0.0 {
+        // Compare signs directly: the product of tiny nonzero values can underflow to zero.
+        let reducing = (diff < 0.0 && prev_pos > 0.0) || (diff > 0.0 && prev_pos < 0.0);
+        if !reducing && diff * prev_pos >= 0.0 && curr_pos != 0.0 {
             entry_time = (entry_time * prev_pos + time_since_start[i] * diff) / curr_pos;
         }
-        if diff * prev_pos < 0.0 {
+        if reducing {
             let hold_time = time_since_start[i] - entry_time;
-            if curr_pos * prev_pos < 0.0 {
+            if (curr_pos < 0.0 && prev_pos > 0.0) || (curr_pos > 0.0 && prev_pos < 0.0) {
                 let weight = prev_pos.abs();
                 holding.push((hold_time, weight));
                 entry_time = time_since_start[i];
