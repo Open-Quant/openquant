@@ -129,22 +129,25 @@ pub fn get_chow_type_stat(
         return Ok(Vec::new());
     }
 
-    let mut diffs = Vec::with_capacity(series_len.saturating_sub(1));
-    let mut lags = Vec::with_capacity(series_len.saturating_sub(1));
-    for i in 1..series_len {
-        diffs.push(_log_prices[i] - _log_prices[i - 1]);
-        lags.push(_log_prices[i - 1]);
+    let mut stats = Vec::with_capacity(series_len - _min_length * 2);
+    if stats.capacity() == 0 {
+        return Ok(stats);
+    }
+    let rows = series_len - 1;
+    if rows == 0 {
+        return Err(StructuralBreakError::InputTooShort);
     }
 
-    let mut stats = Vec::with_capacity(series_len - _min_length * 2);
+    let y = DMatrix::from_iterator(rows, 1, _log_prices.windows(2).map(|w| w[1] - w[0]));
+    let mut x = DMatrix::from_column_slice(rows, 1, &_log_prices[..rows]);
+    x.as_mut_slice()[.._min_length].fill(0.0);
     for index in _min_length..(series_len - _min_length) {
-        let mut x = lags.clone();
-        for lag_value in x.iter_mut().take(index) {
-            *lag_value = 0.0;
+        // Adjacent candidates differ in only one design entry. Keep the zero
+        // rows in both matrix products and the residual variance calculation.
+        if index > _min_length {
+            x[(index - 1, 0)] = 0.0;
         }
-        let x_matrix = x.into_iter().map(|v| vec![v]).collect::<Vec<_>>();
-        let y_matrix = diffs.iter().map(|v| vec![*v]).collect::<Vec<_>>();
-        let (coefs, coef_vars) = _get_betas(&x_matrix, &y_matrix)?;
+        let (coefs, coef_vars) = get_betas_from_matrices(&x, &y);
         let b_estimate = coefs[0];
         let b_var = coef_vars[0][0];
         stats.push(b_estimate / b_var.sqrt());
@@ -372,18 +375,24 @@ pub fn _get_betas(
 ) -> StructuralBreakResult<(Vec<f64>, Vec<Vec<f64>>)> {
     let x_matrix = to_matrix(_x)?;
     let y_matrix = to_matrix(_y)?;
+    Ok(get_betas_from_matrices(&x_matrix, &y_matrix))
+}
 
+fn get_betas_from_matrices(
+    x_matrix: &DMatrix<f64>,
+    y_matrix: &DMatrix<f64>,
+) -> (Vec<f64>, Vec<Vec<f64>>) {
     let rows = x_matrix.nrows();
     let cols = x_matrix.ncols();
     let y_cols = y_matrix.ncols();
 
-    let xy = x_matrix.transpose() * &y_matrix;
-    let xx = x_matrix.transpose() * &x_matrix;
+    let xy = x_matrix.transpose() * y_matrix;
+    let xx = x_matrix.transpose() * x_matrix;
 
     let Some(xx_inv) = xx.try_inverse() else {
         let b_mean = vec![f64::NAN; cols];
         let b_var = vec![vec![f64::NAN; cols]; cols];
-        return Ok((b_mean, b_var));
+        return (b_mean, b_var);
     };
 
     let b_mean = &xx_inv * xy;
@@ -407,7 +416,7 @@ pub fn _get_betas(
         b_mean_vec.push(b_mean[(i, 0)]);
     }
 
-    Ok((b_mean_vec, matrix_to_vec(b_var_matrix)))
+    (b_mean_vec, matrix_to_vec(b_var_matrix))
 }
 
 /// Regression inputs for SADF: `(x rows, y, lag list)`.

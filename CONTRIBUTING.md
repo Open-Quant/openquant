@@ -19,9 +19,14 @@ You need:
   reproducible on the pinned version.
 - Python 3.11, 3.12 or 3.13 (CI tests 3.11 and 3.13; the recipes use 3.13) and
   [`uv`](https://docs.astral.sh/uv/).
-- [`bun`](https://bun.sh/) if you touch the documentation site.
+- [`bun`](https://bun.sh/) for the full documentation checks. For a build-only
+  preview with npm, see the [docs toolchain](https://open-quant.github.io/openquant/setup/prerequisites/#version-floors-and-why).
 - Optionally [`just`](https://github.com/casey/just); every recipe below is also given
   as the plain command it runs.
+
+For a C linker and platform-specific setup, see [Prerequisites](https://open-quant.github.io/openquant/setup/prerequisites/).
+The contributor commands below assume a POSIX shell; on Windows, use the
+[WSL2 setup](https://open-quant.github.io/openquant/setup/prerequisites/#windows).
 
 ```bash
 git clone https://github.com/Open-Quant/openquant.git && cd openquant
@@ -50,7 +55,8 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings    # just c
 cargo test --workspace --lib --tests --all-features -- --skip test_sadf_test   # just test-fast
 ```
 
-`test-fast` is what CI runs on every pull request. The SADF test in
+CI runs `test-fast` for code changes; docs-only changes may skip that job.
+The SADF test in
 `crates/openquant/tests/structural_breaks.rs` takes minutes and is `#[ignore]`d; it runs
 nightly. Run it yourself when you change `structural_breaks`:
 
