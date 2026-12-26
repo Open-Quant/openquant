@@ -84,7 +84,9 @@ The embargo follows Snippet 7.3. It covers $h = \lceil \texttt{pct\_embargo} \cd
 samples, and it starts where the purge ends: at the first sample after the fold whose label
 starts after the latest end among the fold's labels (the book's `maxT1Idx`). So $h$ counts
 samples *beyond* the purge, and a short embargo still removes something when labels are long.
-Only later features can contain test-window prices, so nothing before the fold is embargoed.
+The embargo is forward-only. With time-causal features computed from past data, later
+features can contain test-window prices; a feature built with future data breaks that
+assumption. Nothing before the fold is embargoed.
 
 [`backtesting-engine`](/modules/backtesting-engine/) uses the same code for its embargo, so
 the two modules train on the same samples. Two details differ from the book's code, and
@@ -329,7 +331,7 @@ A warm start from a previous fit can retain now-held-out labels
 into the next fit even when both sets of indices pass the purge diagnostics.
 
 For example, take two zero-duration labels at different times, with targets `[0, 1]`
-and two folds with zero embargo. A classifier predicting the training mean's class at 0.5
+and two folds with zero embargo. A classifier predicting class 1 for a training mean ≥ 0.5
 has these outcomes if its `fit` replaces its state versus accumulating all past labels:
 
 | Training indices | Test index | Correct fit mean | Accumulating fit mean | Correct fit prediction | Accumulating prediction |
