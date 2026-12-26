@@ -64,6 +64,18 @@ fn test_timing_of_flattening_and_flips() {
 }
 
 #[test]
+fn test_timing_of_flips_at_tiny_nonzero_positions() {
+    let dates = dates(3, "2000-01-01", 1);
+    for magnitude in [1.0, 1e-200] {
+        for sign in [1.0, -1.0] {
+            let positions = [sign * magnitude, -sign * magnitude, -sign * magnitude];
+            let series: Vec<_> = dates.iter().copied().zip(positions).collect();
+            assert_eq!(timing_of_flattening_and_flips(&series), vec![dates[1], dates[2]]);
+        }
+    }
+}
+
+#[test]
 fn test_average_holding_period() {
     let dates = dates(10, "2000-01-01", 1);
     let hold_positions = [0.0, 1.0, 1.0, -1.0, -1.0, 0.0, 0.0, 2.0, 2.0, 0.0];
@@ -93,6 +105,33 @@ fn test_bets_concentration() {
     // Weights r / sum(r) are unchanged by negating every return.
     assert!((pos_conc - neg_conc).abs() < 1e-12);
     assert!((pos_conc - expected(&reference, "/bets_concentration")).abs() < 1e-9);
+}
+
+#[test]
+fn overflowed_same_sign_concentration() {
+    for sign in [1.0, -1.0] {
+        let equal = [sign * f64::MAX; 4];
+        assert_eq!(bets_concentration(&equal).unwrap(), 0.0);
+        let values =
+            [sign * f64::MAX, sign * (f64::MAX * 0.5), sign * (f64::MAX * 0.25), -sign * 0.0];
+        let actual = bets_concentration(&values).unwrap();
+        // Relative magnitudes 4:2:1:0; HHI = 21/49 = 3/7, normalized = 5/21.
+        assert!((actual - 5.0 / 21.0).abs() < 1e-15, "{actual}");
+    }
+}
+#[test]
+fn ordinary_concentration_preserved() {
+    assert_eq!(bets_concentration(&[1.0; 4]), Some(0.0));
+    assert_eq!(bets_concentration(&[1.0, 0.0, 0.0]), Some(1.0));
+    assert!(bets_concentration(&[0.0; 4]).is_none());
+    assert!(bets_concentration(&[1.0, 2.0]).is_none());
+    assert!(bets_concentration(&[f64::INFINITY, 1.0, 0.0]).unwrap().is_nan());
+    assert!(bets_concentration(&[f64::NAN, 1.0, 0.0]).unwrap().is_nan());
+    assert!(bets_concentration(&[0.0, -0.0, 0.0, -0.0]).is_none());
+    assert_eq!(bets_concentration(&[2.0, -1.0, 1.0]), Some(1.75));
+    // The mixed-sign overflow path remains unchanged; this patch does not
+    // redefine concentration for signed portfolios.
+    assert_eq!(bets_concentration(&[f64::MAX, f64::MAX, -f64::MAX, 0.0]), Some(-1.0 / 3.0));
 }
 
 #[test]
@@ -204,6 +243,45 @@ fn identical_trial_sharpes_have_zero_deflation_benchmark() {
                 deflated_sharpe_ratio(1.0, &vec![value; n], 250, 0.0, 3.0, false, true).unwrap(),
                 0.0
             );
+        }
+    }
+}
+
+#[test]
+fn concentration_includes_the_last_representable_calendar_day() {
+    let last = NaiveDate::MAX.and_hms_opt(23, 59, 59).unwrap();
+    assert_eq!(all_bets_concentration(&[(last, 1.0)]), (None, None, None));
+    let first = (NaiveDate::MAX - Duration::days(2)).and_hms_opt(0, 0, 0).unwrap();
+    let rows = [(first, 1.0), (first, 1.0), (last, 1.0)];
+    let (pos, neg, time) = all_bets_concentration(&rows);
+    assert!(pos.unwrap().abs() < 1e-12);
+    assert_eq!(neg, None);
+    // Counts [2, 0, 1], HHI 5/9, normalized (5/9 - 1/3)/(1 - 1/3) = 1/3.
+    assert!((time.unwrap() - 1.0 / 3.0).abs() < 1e-12);
+}
+
+#[test]
+fn concentration_ordinary_and_minimum_calendar_day_controls() {
+    assert_eq!(all_bets_concentration(&[]), (None, None, None));
+    for start in [NaiveDate::MIN, NaiveDate::from_ymd_opt(2024, 2, 28).unwrap()] {
+        let first = start.and_hms_opt(0, 0, 0).unwrap();
+        let last = first + Duration::days(2);
+        let (_, _, time) = all_bets_concentration(&[(first, 1.0), (first, 1.0), (last, 1.0)]);
+        assert!((time.unwrap() - 1.0 / 3.0).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn test_average_holding_period_tiny_position_reductions() {
+    let ts = dates(4, "2000-01-01", 1);
+    for magnitude in [1.0, -1.0, 1e-200, -1e-200] {
+        for (positions, want) in
+            [(vec![1.0, 0.0], 1.0), (vec![1.0, -1.0, 0.0], 1.0), (vec![1.0, 2.0, 1.0, 0.0], 2.0)]
+        {
+            let series: Vec<_> =
+                ts.iter().copied().zip(positions.iter().map(|p| p * magnitude)).collect();
+            let actual = average_holding_period(&series).expect("position reduced");
+            assert!((actual - want).abs() < 1e-12);
         }
     }
 }
