@@ -2,7 +2,7 @@
 title: "cross_validation"
 description: "Purged k-fold cross-validation with an embargo, for labels that overlap in time."
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-26'
 audience:
   - quant-dev
   - platform-engineering
@@ -48,9 +48,9 @@ k-fold cross-validation estimates out-of-sample performance on the assumption th
 observation tells the model nothing about a test observation beyond what the model
 generalises. With financial labels that assumption fails in a specific, mechanical way (AFML
 §7.3). A label formed at bar $t$ and resolved at bar $t+h$ is a function of the prices in
-between. If a training label's span overlaps a test label's span, the two share returns: the
-model has been shown part of the answer, and the fold's score is inflated. Shuffling makes it
-worse, since it scatters such pairs across every fold boundary.
+between. If a training label's span overlaps a test label's span, the two can share returns:
+the training sample can carry test-outcome information, potentially inflating the fold's
+score. Shuffling can worsen this by scattering such pairs across fold boundaries.
 
 From Python, `openquant.cross_validation` returns the same splits as numpy index arrays, to
 use with any model (see [From Python](#from-python)).
@@ -64,9 +64,9 @@ which with variable-length labels need not be the last label's. A training label
 if it starts inside the window, ends inside it, or envelops it.
 
 **Embargo** (§7.4.2) removes a further stretch of training labels just *after* the test
-window, and nothing before it. Purging handles overlap in the labels; the embargo handles what leaks through the
-features, which are usually serially correlated — a moving average computed a few bars after
-the test window still contains test-window prices.
+window, and nothing before it. Purging handles the declared label spans; the embargo reduces
+a risk from features with memory — a moving average a few bars after the test window can
+still contain test-window prices. A chosen embargo length does not prove feature independence.
 
 `PurgedKFold::new(n_splits, samples_info_sets, pct_embargo)` takes one `(start, end)` pair
 per sample, in time order, and `split(n_samples)` returns `(train_indices, test_indices)` for
@@ -184,9 +184,9 @@ assert_eq!(count_train_test_overlaps(&info_sets, train, test)?, 6);
 
 ## Features with memory: a bias purging does not remove
 
-Purging and the embargo stop one leak: training labels that share returns with test labels,
-and training features computed from test-window prices. They do not change who the model for
-a middle fold is trained on. In every k-fold split but the last, and every CPCV split but the
+Purging excludes labels that intersect test windows, and the embargo excludes a further
+user-chosen stretch of subsequent training rows. Neither checks feature computation or changes
+which samples the model for a middle fold is trained on. In every k-fold split but the last, and every CPCV split but the
 one that tests the last groups, that model is also fitted on samples from **after** the test
 fold. AFML §12.3 lists this among the pitfalls of cross-validation (the training set does not
 trail the testing set) and points to purging and the embargo (Chapter 7) as the remedy. For a
@@ -318,6 +318,35 @@ let entropy = -(0.25 * 0.25f64.ln() + 0.75 * 0.75f64.ln());
 assert_eq!(scores.len(), 5);
 assert!(scores.iter().all(|s| (s + entropy).abs() < 0.002));
 ```
+
+## Keep model state inside each fold
+
+The Rust `ml_cross_val_score` calls `fit` on the **same mutable classifier** for each
+split. Its interface does not clone or reset the estimator. Implement `fit` so that
+it replaces learned state, or supply a fresh estimator for each independently scored
+fold. This includes any learned preprocessing, feature selection and calibration.
+A warm start from a previous fit can retain now-held-out labels
+into the next fit even when both sets of indices pass the purge diagnostics.
+
+For example, take two zero-duration labels at different times, with targets `[0, 1]`
+and two folds with zero embargo. A classifier predicting the training mean's class at 0.5
+has these outcomes if its `fit` replaces its state versus accumulating all past labels:
+
+| Training indices | Test index | Correct fit mean | Accumulating fit mean | Correct fit prediction | Accumulating prediction |
+| --- | --- | --- | --- | --- | --- |
+| `[1]` | `0` | 1.0 | 1.0 | 1 | 1 |
+| `[0]` | `1` | 0.0 | 0.5 | 0 | 1 |
+
+In this illustrative counterexample the two independent fits both predict wrongly;
+the accumulating estimator appears 50% accurate because it retained label 1 from
+the first fold. Both splits have disjoint training/test rows and no label overlap.
+The splitter cannot diagnose estimator state or leakage from preprocessing fitted
+on the whole dataset. Use a fresh training-only fit, and treat a zero overlap count
+as a label-span check rather than certification of the evaluation.
+
+If passing hand-built `splits` to `ml_cross_val_score`, check disjoint index sets
+and the intended time boundaries yourself. Its input validation checks shape and
+index bounds, not whether the split is suitable for research.
 
 ## From Python
 
