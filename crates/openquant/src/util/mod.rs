@@ -13,6 +13,7 @@ pub(crate) mod exact_product;
 pub mod fast_ewma;
 pub mod input_error;
 pub(crate) mod linkage;
+pub(crate) mod log_price;
 pub(crate) mod qp;
 pub(crate) mod resample;
 pub mod stats;

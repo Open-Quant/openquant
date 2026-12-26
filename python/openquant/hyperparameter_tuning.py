@@ -25,8 +25,8 @@ from typing import Any
 import numpy as np
 
 from . import _core
+from ._estimator import _positive_proba, _prepare
 from .cross_validation import purged_kfold_splits
-from .feature_importance import _positive_proba, _prepare
 
 _ht = _core.hyperparameter_tuning
 

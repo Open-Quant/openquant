@@ -2,7 +2,7 @@
 title: Agent guide
 description: Entry points, canonical sources and verification steps for agents using or changing OpenQuant.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-08'
 audience:
   - coding-agent
   - platform-engineering
@@ -26,15 +26,23 @@ second list of APIs.
 | --- | --- | --- |
 | Call an API from Python | [Python API](/api/python/), then its [module guide](/modules/) | Exact import, signature, return shape and documented limitations |
 | Change the Rust core | [Rust workflow](/workflows/rust-core-workflow/) and [rustdoc](/api/rust/openquant/) | The implementation and its independent-reference tests |
+| Verify a Rust-only documentation example | [Checked Rust learning path](/examples/catalog/#choose-a-checked-rust-example) | Record figure parity, snippet compilation, and the ETF output comparison separately; use the exact CI revision |
 | Run or reproduce a research experiment | [Research workflow](/workflows/notebook-research-workflow/) and [runbooks](/runbooks/) | Notebook tier, dataset hash, seed, trial count, costs and out-of-sample evaluation |
+| Diagnose or verify one notebook | [Notebook check scopes](/workflows/notebook-research-workflow/#choose-the-check-that-answers-your-question) and [kernel troubleshooting](/setup/troubleshooting/#a-notebook-fails-before-its-first-cell) | Report the notebook, revision, first error and comparison scope. If startup or a cell fails, [retain the diagnostic output](/setup/troubleshooting/#keep-a-failing-notebook-output). Do not substitute lint or an API smoke run for execution. |
+| Run one configured offline synthetic lab | [Run and replay an offline lab](/examples/catalog/#run-and-replay-an-offline-lab) | Explicit config, fresh process, new output, receipt identity and separate replay; no native extension is needed for this path |
 | Select data available at a decision cutoff | [Point-in-time data workflow](/workflows/point-in-time-data/) | Observation versus availability time, revision selection and policy identity; synthetic checks do not verify a provider’s history |
+| Build or repartition bars | [Bar contract examples](/modules/data-structures/#audit-a-small-bar-by-hand) and [reset policy](/modules/data-structures/#decide-where-aggregation-state-resets) | Retained trades, closing-row membership, overshoot, partial tails and session boundaries; equal output counts do not establish equivalent bars |
 | Load or adapt market data | [Data](/modules/data/) and [adapters](/modules/adapters/) | Timestamp units, row order, missing values and provenance; a converted frame is not a quality certificate |
 | Connect market-data rows to named allocations | [Multi-asset allocation walkthrough](/workflows/multi-asset-allocation/) | Common observation times, matrix axes, weight names and fitting boundary; calculated weights are not a realized backtest |
 | Select parameters and assess a final holdout | [Model-selection walkthrough](/workflows/model-selection-holdout/), then [cross-validation](/modules/cross-validation/) | Development-only search, fold-local preprocessing, final refit and an untouched assessment span |
+| Diagnose or select model features | [Python workflow diagnostics](/workflows/python-core-workflow/#feature-diagnostics-before-you-trust-any-of-it), then [purged diagnostics](/modules/feature-diagnostics/#purged-folds-are-mandatory) | Exact resolution-row indices; coefficient proxy vs permutation score; no full-sample screening or PCA before validation |
 | Interpret supplied evaluation results | [Evaluation](/modules/evaluation/) | Return conventions, label spans and the complete inventory of tried configurations |
 | Resume or audit saved work | [Journey readback](/workflows/research-journey/#read-back-and-check-the-handoffs) and [grid artifacts](/examples/catalog/#run-a-configuration-grid-and-read-its-artifacts) | Saved inputs/configuration, exact output paths and artifact consistency; a leaderboard is not a trial registry |
 | Diagnose a failed command | [Troubleshooting](/setup/troubleshooting/) | Exact command, interpreter/import paths and the first failing gate |
-| Edit documentation | [Local build](/setup/local-build/#documentation-quality-gates) | Source generators, example checks, links and page status |
+| Edit documentation | [Local build](/setup/local-build/#documentation-quality-gates) | Commit-specific source generators, example checks, links and page status; use the [prose-only checks](/setup/local-build/#check-prose-without-a-native-toolchain) for a partial pass |
+| Check a change to site navigation | [Browser navigation checks](/setup/local-build/#verify-a-navigation-change-in-a-browser) | Return route, browser, viewport and theme; distinguish static rendered assertions from keyboard, mobile and assistive-technology evidence |
+| Review hosted documentation checks | [Hosted evidence guide](https://github.com/Open-Quant/openquant/blob/main/CONTRIBUTING.md#read-hosted-documentation-evidence) | Record the candidate head, actual job checkout, attempt and named step; docs CI, notebook execution and deployment answer different questions |
+| Verify a documentation deployment | [Public site receipt](/setup/local-build/#check-what-readers-can-see) | Match the public index to the clean revision checked out by the deployed build, then read the changed page; package releases are separate |
 
 Working in a checkout? Read
 [AI-DLC.md](https://github.com/Open-Quant/openquant/blob/main/AI-DLC.md),
@@ -60,6 +68,31 @@ command descriptions against that checkout's scripts.
 These are capability notes, not replacements for skill instructions. Select the exact
 single-run or grid-run directory printed by the runner for the artifact audit; its
 structural pass is only one part of reviewing data lineage and research validity.
+
+## A bounded task recipe
+
+For a request such as “reproduce this synthetic lab report,” keep the deliverable
+smaller than “validate the research.” Follow the [worked run/replay example](/examples/catalog/#run-and-replay-an-offline-lab)
+and the existing [runner contract](https://github.com/Open-Quant/openquant/blob/main/experiments/OFFLINE_LAB_RUNNER.md):
+
+1. **Identify:** record the checkout commit and dirty state, selected lab, config
+   bytes, interpreter and numerical versions. A website example is not evidence
+   that the same source is installed locally.
+2. **Bound:** inspect `list` and the explicit config before starting. Select a small
+   checked-in smoke config for interface verification, not full defaults or a broad
+   sweep. The runner is neither a sandbox nor a compute budget.
+3. **Execute:** use a fresh process and an unused output path. Keep the source tree
+   unchanged during execution; preserve any existing result instead of replacing it.
+4. **Read back:** compare the saved config/report bytes with the receipt hashes.
+   The runner says `scientific_replay_performed: false`; run the separate replay only
+   when that is part of the task and record its exact result.
+5. **Hand off:** retain config, report, stdout receipt, replay result and check logs.
+   Report separately what ran, what matched and what remains unverified. Do not
+   describe a smoke run as a full study or a matching replay as trading approval.
+
+If execution fails after the output was published, inspect it before retrying. Do
+not delete evidence to make the same command work. For notebook requests, use the
+notebook workflow instead: a lab replay is not a substitute for a real Jupyter run.
 
 ## Resolve the source of truth
 
@@ -93,6 +126,7 @@ Edit the source, then regenerate. Do not patch generated outputs alone.
 | API inventory | Rust and Python source → `scripts/generate_api_inventory.py` |
 | Python API reference | Built extension, generated stubs and public Python source → `scripts/generate_python_api_reference.py` |
 | Research gallery, performance and changelog pages | Notebooks, benchmarks, `CHANGELOG.md` → `scripts/docs/generate_site_pages.py --write` |
+| Four Rust-only module SVGs | Independent explanatory calculations → `scripts/docs/generate_rust_module_figures.py --write`; see [figure checks](/setup/local-build/#check-the-four-rust-only-illustrations-and-etf-output) |
 | Coverage dashboard | Current source and documentation tree → `scripts/docs/check_coverage.py --write` |
 
 Authored runbooks and generated gallery summaries can describe the same notebook. When a
@@ -156,6 +190,12 @@ results match an independent reference.
 Keep example coverage precise. `check:examples` compiles Rust fences on module
 pages and the complete Rust core workflow without running them; it does not scan every
 Rust fence across the site.
+`check:rust-output` separately runs `crates/openquant/examples/docs_etf_trick.rs`
+and compares its complete stdout with both displayed output blocks on the ETF page.
+`check:module-figures` runs the independent figure-reference tests and detects SVG
+drift. Edit `scripts/docs/generate_rust_module_figures.py`, then regenerate with
+`--write`; do not hand-edit its SVGs. These diagrams explain mechanics, not observed
+trading performance or evidence that all Rust examples executed.
 `check:python-examples` scans the Markdown content tree and executes each runnable
 Python fence in a separate interpreter. For runnable fences, a following `text` fence is
 also compared with captured stdout unless marked `doc-output=skip`; rerunning code alone
@@ -164,7 +204,9 @@ syntax check only. Neither gate executes code embedded in API docstrings or
 notebooks. Check those through their own tests and notebook workflow, and report
 any walkthrough that falls outside the gates as unverified until checked directly.
 
-The Python example gate may fall back to an installed package when the checkout
+Set `DOC_PYTHON` to an absolute executable path for reproducible handoffs. An explicit
+selection fails closed on a missing interpreter or failed import; unset/empty values
+still enable environment discovery. The gate may load an installed package when the checkout
 has no local extension. Its success alone therefore does not establish that the
 checkout's Python implementation ran. Rebuild locally and verify import locations
 when using the result as evidence for a source change.
@@ -176,6 +218,80 @@ loaded binary. Include the saved artifacts and unresolved failures so the next a
 read back evidence before rerunning or overwriting it. Distinguish an API tour from a research runbook using the
 [notebook contract](/workflows/research-notebook-contract/); successful execution of a tour
 is not experimental validation.
+
+### Resume from a durable checkpoint
+
+Do not assume a prior worker's filesystem, running kernel or installed extension
+still exists. A handoff should let a fresh worker reconstruct the candidate without
+relying on the chat's completion claim.
+
+| Retain | Verify on resume |
+| --- | --- |
+| Exact base commit plus patch or a self-contained Git bundle | Restore in an isolated copy; compare the restored files/tree and check patch applicability before editing |
+| Archive checksum and a manifest of its contents | Check the transferred bytes; a checksum is identity evidence, not numerical validation |
+| Build command and [loaded-source receipt](/setup/python-bindings/#record-what-the-interpreter-loaded) | Check the current interpreter and native build; do not inherit the old process's imports |
+| Exact commands, exit status and logs, including failures | Rerun the first relevant gate; label earlier results as historical until rerun |
+| Remaining work, scope boundaries and output paths | Reconcile current main and sibling work before applying cumulative changes |
+
+A branch being behind main does not mean every old patch is missing. Compare the
+actual changed files, not only commit ancestry, because squash merges can preserve
+changes under another commit. Retain only missing, still-intended deltas on the
+new base and revalidate them together. Conversely, another documentation deployment
+does not prove a private patch was published.
+
+Report these separately: **restored**, **tested**, **reviewed**, **merged** and
+**deployed**. Passing a restore or metadata-identity check establishes none of the
+later states by itself. If the saved patch or continuation cannot be recovered,
+report that gap and investigate current source rather than claiming cumulative
+progress from memory.
+
+## Before changing a bar pipeline
+
+Use the [bar-construction handoff](/modules/data-structures/#a-bar-construction-handoff)
+as the task's acceptance checklist. The module page contains independent literal
+expectations for aggregation, overshoot, partial tails, equal-timestamp cleaning and
+chunk boundaries, plus [run/imbalance direction traces](/modules/data-structures/#trace-direction-across-a-completed-bar).
+Its runnable Python fences and displayed output are covered by
+`check:python-examples`.
+
+1. Identify whether the input rows are trades or already aggregated OHLCV bars.
+   The frame wrapper aggregates closes, not input highs and lows.
+2. Compare raw and retained rows before explaining a missing bar. The frame cleaner
+   deduplicates `(symbol, ts)`; switching to `_core.bars` preserves duplicates but
+   also transfers sorting and input validation to the caller. For archive replay,
+   keep the trusted archive pin and source row locators with the trade IDs. The
+   [offline replay](/workflows/point-in-time-data/#replay-a-pinned-raw-trade-archive)
+   checks tied prints and exact totals, but does not check historical delivery or
+   native builder parity.
+   For known packet framing, the [two-cut receive-window check](/workflows/point-in-time-data/#check-a-packet-window-at-two-receive-cuts)
+   is a separate transport diagnostic. Retain the first receipt coordinate and
+   never backfill the earlier cut from a completed later window.
+3. Keep a continuous symbol history together, or record the intended reset rule.
+   A batch-size optimization that splits a symbol can change behavior. Verify
+   equivalence against one continuous pass, including any state carried between batches. Equal time-bar counts can conceal different
+   membership, timestamps and OHLC.
+4. Preserve the policy's information boundary. A threshold estimated from completed
+   past sessions differs from one fitted to the full future assessment session.
+   Record the effective time and estimation window alongside the threshold.
+5. Verify complete bar records against a small independently calculated case before
+   comparing downstream labels or scores. Rebuild the extension if its Rust behavior
+   changed; the gate's interpreter discovery is not proof of build identity.
+6. For run/imbalance work, trace the stopping statistic separately from the output
+   totals. Include a flat prefix, a signed flat trade, a reversal, a completed-bar
+   reset and an unfinished tail. The first trade of each bar is unsigned but is still
+   aggregated. A run counts consecutive equal signs; an imbalance sums signed weights.
+   The [weighted example](/modules/data-structures/#distinguish-signed-activity-from-reported-totals)
+   shows why reported volume cannot identify the closing threshold.
+
+If changing the cross-bar direction rule, treat it as a sampling-policy change:
+preserve a before/after membership example, update the Rust and binding contracts
+and their generated references, and rerun downstream results affected by the new
+bar boundaries. Describing today's reset rule does not settle the choice tracked in
+[#279](https://github.com/Open-Quant/openquant/issues/279).
+
+These checks establish the selected boundary behavior. They do not establish
+state-preserving streaming, exchange-calendar handling, provider trade completeness,
+independent returns, or profitable execution.
 
 ## Preserve research safeguards
 

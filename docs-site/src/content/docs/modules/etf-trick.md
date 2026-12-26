@@ -2,7 +2,7 @@
 title: "etf_trick"
 description: "Turn a rebalanced basket of futures, or a single rolled contract, into one continuous series whose changes are achievable PnL."
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-15'
 audience:
   - quant-dev
   - platform-engineering
@@ -120,6 +120,57 @@ mlfinlab's output. The values do not: mlfinlab, and earlier versions of this cra
 the holdings that earn bar $t$ from bar $t$'s allocation and bar $t+1$'s open, one bar
 later than §2.4.1.
 
+## Why offsetting P&L can erase the starting dollar
+
+Floating-point addition rounds after each operation. If a bar opens at NAV 1 and
+two holdings contribute $+2^{54}$ and $-2^{54}$, its mathematical closing NAV
+is still 1. Adding the contributions one at a time to the opening NAV rounds
+away the first dollar and gives 0 instead. The error also changes how the
+next position is sized if the strategy rebalances at this close.
+
+This synthetic example keeps prices fixed at 0.5 and starts with equal weights.
+At NAV 1 this gives one unit of each asset. Opposite carry entries cancel on row
+2, when the allocation changes from equal weight to the first asset alone.
+That next position holds two units, so a carry credit of 0.25 per unit produces
+a final NAV of 1.5.
+
+```rust
+use openquant::etf_trick::{EtfTrick, Table};
+
+let table = |rows: [[f64; 2]; 5]| Table {
+    index: (0..rows.len()).map(|i| format!("bar_{i}")).collect(),
+    columns: vec!["A".into(), "B".into()],
+    values: rows.into_iter().map(|row| row.to_vec()).collect(),
+};
+let price = table([[0.5; 2]; 5]);
+let alloc = table([[1., 1.], [1., 1.], [1., 0.], [1., 0.], [1., 0.]]);
+
+let huge = 2.0_f64.powi(54);
+let sequential = (1.0 + huge) - huge;
+assert_eq!(sequential, 0.0);
+
+for pair in [[huge, -huge], [-huge, huge]] {
+    let carry = table([[0., 0.], [0., 0.], pair, [0.25, 0.], [0., 0.]]);
+    let series = EtfTrick::from_tables(
+        price.clone(), price.clone(), alloc.clone(), carry, None,
+    )?
+    .get_etf_series(100)?;
+    let nav: Vec<_> = series.into_iter().map(|(_, value)| value).collect();
+    assert_eq!(nav, [1.0, 1.0, 1.5]);
+}
+```
+
+OpenQuant rounds the opening NAV and the bar's **already computed** finite
+contributions together. This prevents losing a representable residual to
+same-bar cancellation or intermediate overflow in that sum. A separately
+rounded P&L subtotal is not equivalent: at opening NAV $2^{54}$, rounding
+$1-2^{54}$ on its own loses the 1 before it can cancel the opening NAV.
+The summation cannot repair rounding or overflow that already happened when
+computing an individual holding or contribution. It also cannot keep a truly
+overflowing rounded NAV finite or make NaN or infinite inputs valid. The
+`etf_nav_sum` tests exercise cancellation, downstream sizing, the rounded
+subtotal case, and intermediate overflow.
+
 ## Rolling one contract
 
 `get_futures_roll_series` computes the cumulative roll gap for a single chain. Each row says
@@ -171,6 +222,15 @@ With `roll_backward = true` the most recent prices are left untouched and histor
 fixed and recent prices move. `"absolute"` accumulates price differences; `"relative"`
 accumulates ratios, returned as a factor to divide by.
 
+<img src="/figures/modules/etf-trick.svg" alt="Raw and backward-adjusted closes around the January 5 roll: earlier closes shift up by 0.90, leaving a 0.90 price move at the roll rather than the raw 1.80 jump." />
+
+[Open the full-size figure](/figures/modules/etf-trick.svg) to inspect labels or zoom on a narrow screen.
+
+*Calculated directly from the chain above using AFML Snippet 2.2: the 0.90 gap
+is the new open minus the old close, not the whole close-to-close change.
+Absolute backward adjustment shifts the earlier closes up and leaves the latest
+contract's closes untouched. The horizontal spacing represents sessions, not calendar days.*
+
 An absolute backward roll can push old prices negative after years of contango. AFML's
 remedy (Snippet 2.3) is to work with returns of the rolled series against the *raw* previous
 price and compound them into a price-of-one-dollar series; that step is not implemented
@@ -178,8 +238,19 @@ here. Relative adjustment preserves positivity only when the input prices and ad
 factors are positive. The function does not reject zero old closes, negative roll ratios,
 or non-finite prices; validate those inputs before relying on a positive continuous series.
 
-Both examples on this page are the program in `crates/openquant/examples/docs_etf_trick.rs`;
-the output shown is what it prints.
+To reproduce both output blocks, run the example from the checkout root:
+
+```bash
+cargo run --quiet --locked -p openquant --example docs_etf_trick
+```
+
+The [ETF output check](/setup/local-build/#check-the-four-rust-only-illustrations-and-etf-output)
+requires exactly two nonempty `text` output blocks, in this order: the basket NAV,
+then the futures roll. Keep unrelated plain-text examples out of those fences.
+The check compares those blocks with the program's stdout. The roll figure is an independent
+calculation, not captured program output. Backward-adjusted closes are analytical
+values, not historical execution prices; use the original contract quotes for
+fills and price-based execution costs.
 
 ## What to watch for
 

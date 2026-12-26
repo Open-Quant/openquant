@@ -377,6 +377,21 @@ def render_gallery(entries: list[dict], stamp: str) -> str:
 # manifest must have an entry, so a new benchmark cannot reach the page
 # undescribed. Keep in step with crates/openquant/benches/.
 BENCH_DESCRIPTIONS = {
+    "sample_weights_return_4096_700": (
+        "`sample_weights::get_weights_by_return`: attribute returns to 700 synthetic events "
+        "over 4,096 sorted bars."
+    ),
+    "sample_weights_time_decay_4096_700": (
+        "`sample_weights::get_weights_by_time_decay`: apply uniqueness-based decay to 700 "
+        "synthetic events over 4,096 sorted bars."
+    ),
+    "structural_breaks_chow_1024": (
+        "`structural_breaks::get_chow_type_stat` on 1,024 synthetic log prices, minimum window 20"
+    ),
+    "structural_breaks_csw_prefix_1024": (
+        "`structural_breaks::get_chu_stinchcombe_white_statistics`, two-sided test "
+        "on 1,024 synthetic prices"
+    ),
     "structural_breaks_get_sadf_sm_power": (
         "`structural_breaks::get_sadf`, `sm_power` model with constant, on 320 log prices, "
         "minimum window 20, 5 fixed lags"
@@ -388,6 +403,32 @@ BENCH_DESCRIPTIONS = {
     "bet_sizing_bet_size_reserve_reuse_fit": (
         "`bet_sizing::bet_size_reserve` on the same 500 events, reusing already-fitted "
         "mixture parameters"
+    ),
+    "sampling_get_av_uniqueness_from_triple_barrier": (
+        "`sampling::get_av_uniqueness_from_triple_barrier`: average uniqueness of 300 labels, "
+        "6 to 22 bars long, over 1,000 bars"
+    ),
+    "sampling_get_ind_mat_average_uniqueness": (
+        "`sampling::get_ind_mat_average_uniqueness` on the indicator matrix of the same 300 "
+        "labels over 1,000 bars"
+    ),
+    "etf_trick_series_8_constant": (
+        "`EtfTrick::get_etf_series` on 4,096 synthetic bars, 8 assets with constant allocations"
+    ),
+    "etf_trick_series_128_periodic": (
+        "`EtfTrick::get_etf_series` on 4,096 synthetic bars, 128 assets with periodic allocation changes"
+    ),
+    "etf_trick_series_512_periodic": (
+        "`EtfTrick::get_etf_series` on 4,096 synthetic bars, 512 assets with periodic allocation changes"
+    ),
+    "etf_trick_exact_replay_128_early": (
+        "`EtfTrick::get_etf_series` on a 4-bar, 128-asset fixture with intermediate overflow "
+        "near the start of the asset reduction, forcing exact replay (64 independent full "
+        "series calls per timed iteration)"
+    ),
+    "etf_trick_exact_replay_128_late": (
+        "`EtfTrick::get_etf_series` on the same 4-bar, 128-asset fixture with overflow near "
+        "the end of the asset reduction (64 independent full series calls per timed iteration)"
     ),
     "synthetic_ticker_ewma_100k": "`util::fast_ewma::ewma`, window 64, on 100,000 prices",
     "synthetic_ticker_risk_metrics_var_es_cdar": (

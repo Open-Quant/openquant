@@ -167,3 +167,18 @@ def test_daily_vol_does_not_underflow_to_zero_across_a_long_missing_gap():
 def test_range_estimators_length_mismatch_raises_value_error(call):
     with pytest.raises(ValueError):
         call()
+
+
+def test_range_volatility_on_extreme_finite_ohlc():
+    lo, hi = math.ldexp(1.0, -600), math.ldexp(1.0, 600)
+    log_range = 1200 * math.log(2)
+    assert volatility.get_parkinson_vol([hi], [lo], 1) == pytest.approx(
+        [log_range / math.sqrt(4 * math.log(2))], rel=1e-14
+    )
+    assert volatility.get_garman_class_vol([lo], [hi], [lo], [hi], 1) == pytest.approx(
+        [log_range * math.sqrt(1.5 - 2 * math.log(2))], rel=1e-14
+    )
+    flat = [hi, lo, hi]
+    yz = volatility.get_yang_zhang_vol(flat, flat, flat, flat, 2)
+    assert all(math.isnan(value) for value in yz[:2])
+    assert yz[2] == pytest.approx(math.sqrt(2) * log_range, rel=1e-14)

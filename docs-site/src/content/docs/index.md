@@ -17,18 +17,14 @@ hero:
       link: /openquant/agents/
       variant: minimal
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-11-21'
 audience:
   - quant-dev
   - platform-engineering
 ---
 
-OpenQuant is a library of the building blocks in *Advances in Financial Machine
-Learning* (AFML): event-driven bars, CUSUM filters, triple-barrier and
-meta-labels, sample weights, fractional differentiation, purged
-cross-validation, backtest statistics, bet sizing, and hierarchical portfolio
-construction. The numerical core is Rust; a PyO3 extension exposes it to Python.
-Functions take plain sequences, and the data-loading layer works in Polars frames.
+Build research from explicit observations, labels and validation boundaries.
+Use the Rust core directly or work through its Python bindings.
 
 ## Choose your path
 
@@ -58,6 +54,7 @@ Functions take plain sequences, and the data-loading layer works in Polars frame
 | Load my own CSV or Parquet | [Data loading and provenance](/modules/data/), then the [CSV example](/examples/catalog/) | Cleaned data, quality report, source terms and dataset hash |
 | Turn aligned observations into named portfolio weights | [Multi-asset allocation workflow](/workflows/multi-asset-allocation/) | Common timestamps, asset-column order, moment units and the final fitting date |
 | Reproduce a documented experiment | [Research runbooks](/runbooks/) and [notebook execution](/workflows/notebook-research-workflow/) | The selected notebook, its outputs and the comparison limits |
+| Run a small synthetic lab without a native build | [Offline lab run and replay](/examples/catalog/#run-and-replay-an-offline-lab) | Explicit config, saved report, identity receipt and a separate replay result |
 | Find an exact call or port it to Rust | [Python API](/api/python/) or [Rust API](/api/rust/openquant/) | Argument order, return shape and the module's caller preconditions |
 | Fix a build or import failure | [Troubleshooting](/setup/troubleshooting/) | The interpreter path, extension path and failing command |
 
@@ -150,7 +147,8 @@ print("first label:", labels[0])
 print("label counts:", {b: sum(1 for row in labels if row[3] == b) for b in (-1, 1)})
 ```
 
-The walk is seeded, so this prints the same thing every time:
+The walk is seeded. The output below is checked against the documented environment;
+platform or dependency changes can still alter floating-point details:
 
 ```text
 500 bars -> 42 events -> 41 labels
@@ -190,7 +188,8 @@ signatures and return values, or [Rust API](/api/rust/openquant/) for the core.
 
 - **Examples:** the docs gate executes runnable Python snippets and checks their
   documented output. Rust module examples and the complete Rust core workflow are
-  compile-checked, not executed.
+  compile-checked, not executed by that gate. A separate gate executes `docs_etf_trick`
+  and compares its ETF and futures-roll output.
   Explicitly skipped Python snippets are syntax-checked only.
 - **Review status:** each page carries its own status. *Authored* is not a human
   review; *generated* is not a correctness claim. The

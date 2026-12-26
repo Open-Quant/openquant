@@ -151,3 +151,14 @@ def test_exact_recovery_with_heterogeneous_float_denominators():
             z = difference * Decimal(len(values) - 1).sqrt() / variance.sqrt()
             actual = math.erfc(-float(z) / math.sqrt(2)) / 2
         assert actual == pytest.approx(expected, abs=2e-14)
+
+
+def test_efficiency_report_preserves_exact_recovery_for_both_benchmarks():
+    values = [-x for x in FIXTURE]
+    benchmark = ev.return_moments(values).sharpe
+    sd = benchmark / ev.expected_max_sharpe(10, 1.0)
+    report = ev.efficiency_stats(iter(values), benchmark_sr=benchmark, n_trials=10, sharpe_std=sd)
+    expected_psr, _ = _reference(values, benchmark)
+    expected_dsr, _ = _reference(values, ev.expected_max_sharpe(10, sd))
+    assert report["psr"] == pytest.approx(expected_psr, abs=2e-14)
+    assert report["dsr"] == pytest.approx(expected_dsr, abs=2e-14)

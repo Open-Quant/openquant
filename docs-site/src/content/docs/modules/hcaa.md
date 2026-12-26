@@ -2,7 +2,7 @@
 title: "hcaa"
 description: "Hierarchical allocation down the cluster tree, cut into a chosen number of clusters, with a choice of risk measure: variance, standard deviation, expected shortfall, conditional drawdown, Sharpe ratio or equal splits."
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-04'
 audience:
   - quant-dev
   - platform-engineering
@@ -320,6 +320,34 @@ empty or ragged matrix raises `ValueError`. See the [HRP input-shape example](/m
 for this shared binding behavior. HCAA core shape failures are
 `HcaaError::DimensionMismatch`, also mapped to Python `ValueError`.
 
+### Missing values are not zero covariance
+
+HCAA rejects NaN or infinity in covariance, including a covariance it estimates.
+It also checks the price or return history that the selected metric consumes,
+and expected returns when used by Sharpe. Rust returns
+`HcaaError::NonFiniteInput`; Python raises `ValueError`. A covariance may have the
+right shape and still fail this check:
+
+```python
+from openquant import hcaa
+
+missing = float("nan")
+covariance = [[0.04, missing], [missing, 0.09]]
+try:
+    hcaa.allocate_hcaa(
+        ["a", "b"], covariance_matrix=covariance, allocation_metric="minimum_variance",
+    )
+except ValueError as error:
+    assert "covariance" in str(error)
+else:
+    raise AssertionError("HCAA must reject the missing covariance pair")
+```
+
+Trace the missing pair back to the aligned return history. Do not replace it
+with zero merely to get weights: zero covariance makes an assumption about how
+the assets move together. Finite values alone do not establish a well-formed
+covariance or a suitable allocation.
+
 ## What to watch for
 
 - **Choose `optimal_num_clusters`.** There is no gap statistic; the default is no cut, and
@@ -364,7 +392,7 @@ for this shared binding behavior. HCAA core shape failures are
 An all-positive lower tail gives a **negative** expected-shortfall loss estimate. Unlike the
 Sharpe branch, the ES branch has no negative-risk fallback. Its inverse-risk formula can
 therefore favour the smaller gain or clip a mixed-sign allocation to 0 or 1. If both side
-risks are zero, the denominator epsilon makes the left share 1, not an equal split.
+risks are zero, the 0/0 split falls back to an equal split (one half each).
 These are current implementation limitations, not recommended allocation policies:
 
 ```python
@@ -378,7 +406,7 @@ assert abs(weights[0] - 0.75) < 1e-12  # loss estimates are -0.01 and -0.03
 zero_risk, _ = hcaa.allocate_hcaa(
     ["a", "b"], asset_returns=[[0.0, 0.0]] * 4,
     covariance_matrix=[[1.0, 0.0], [0.0, 1.0]], allocation_metric="conditional_drawdown_risk")
-assert zero_risk == [1.0, 0.0]
+assert zero_risk == [0.5, 0.5]  # two zero risks split evenly
 ```
 
 Supply aligned, finite histories and a finite symmetric positive-semidefinite covariance

@@ -28,6 +28,7 @@
 //! # }
 //! ```
 
+use crate::util::log_price::log_price_ratio;
 use crate::util::stats;
 use chrono::NaiveDateTime;
 use std::fmt;
@@ -116,7 +117,7 @@ pub fn cusum_filter_indices(
     let mut s_neg = 0.0_f64;
 
     for i in 1..close.len() {
-        let log_ret = (close[i] / close[i - 1]).ln();
+        let log_ret = log_price_ratio(close[i], close[i - 1]);
         let thresh = threshold_at_checked(&threshold, i)?;
 
         let pos = s_pos + log_ret;

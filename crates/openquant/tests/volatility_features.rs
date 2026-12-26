@@ -110,3 +110,39 @@ fn test_yang_zhang_is_zero_for_pure_drift() {
         assert!(v.abs() < 1e-12, "bar {i}: {v}");
     }
 }
+
+#[test]
+fn range_volatility_uses_finite_log_ranges_when_price_division_overflows() {
+    let low = 2.0_f64.powi(-600);
+    let high = 2.0_f64.powi(600);
+    let log_range = 1200.0 * 2.0_f64.ln();
+    let p = get_parkinson_vol(&[high], &[low], 1).unwrap()[0];
+    assert!((p - log_range / (4.0 * 2.0_f64.ln()).sqrt()).abs() < 1e-12);
+    // Both the intrabar range and the open-close range are the same L.
+    let gk = get_garman_class_vol(&[low], &[high], &[low], &[high], 1).unwrap()[0];
+    assert!((gk - log_range * (1.5 - 2.0 * 2.0_f64.ln()).sqrt()).abs() < 1e-12);
+    // Constant repeat returns have zero sample variance. Setting O=C=L
+    // gives Rogers–Satchell = (1200 ln 2)^2 on every bar.
+    let yz = get_yang_zhang_vol(&[low; 3], &[high; 3], &[low; 3], &[low; 3], 2).unwrap();
+    assert!(yz[..2].iter().all(|v| v.is_nan()));
+    let expected = log_range * (1.0_f64 - 0.34 / 4.34).sqrt();
+    assert!((yz[2] - expected).abs() < 1e-12);
+}
+
+#[test]
+fn yang_zhang_extreme_overnight_jumps_keep_sample_variance() {
+    let low = 2.0_f64.powi(-600);
+    let high = 2.0_f64.powi(600);
+    let flat_bar_prices = [high, low, high];
+    let actual = get_yang_zhang_vol(
+        &flat_bar_prices,
+        &flat_bar_prices,
+        &flat_bar_prices,
+        &flat_bar_prices,
+        2,
+    )
+    .unwrap();
+    // Overnight returns [-L,+L] with no intraday range => sample sigma sqrt(2)*L.
+    let expected = 2.0_f64.sqrt() * 1200.0 * 2.0_f64.ln();
+    assert!((actual[2] - expected).abs() < 1e-12);
+}

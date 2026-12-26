@@ -357,3 +357,42 @@ fn vpin_update_matches_the_same_volume_fed_in_pieces() {
     }
     assert!(whole.current_cdf().is_some());
 }
+
+#[test]
+fn hhi_replays_are_bitwise_reproducible() {
+    let replay = || {
+        let mut state = HhiState::new(HhiConfig { lookback_events: 64 }).unwrap();
+        let mut values = Vec::new();
+        for i in 0..128 {
+            if let Some(value) = state.update(i % 64, i as f64 + 0.1).unwrap() {
+                values.push(value.to_bits());
+            }
+        }
+        values
+    };
+    let expected = replay();
+    for _ in 0..32 {
+        assert_eq!(replay(), expected);
+    }
+}
+
+#[test]
+fn hhi_normalizes_even_when_the_total_overflows() {
+    let mut state = HhiState::new(HhiConfig { lookback_events: 3 }).unwrap();
+    assert_eq!(state.update(0, f64::MAX).unwrap(), None);
+    assert_eq!(state.update(0, f64::MAX).unwrap(), None);
+    let hhi = state.update(1, f64::MAX).unwrap().unwrap();
+    assert!((hhi - 5.0 / 9.0).abs() <= 2.0 * f64::EPSILON, "{hhi}");
+    let hhi = state.update(1, f64::MAX).unwrap().unwrap();
+    assert!((hhi - 5.0 / 9.0).abs() <= 2.0 * f64::EPSILON, "{hhi}");
+}
+
+#[test]
+fn hhi_recovers_live_small_volume_after_a_dominant_event_expires() {
+    let mut state = HhiState::new(HhiConfig { lookback_events: 2 }).unwrap();
+    state.update(0, 1e300).unwrap();
+    state.update(0, 1.0).unwrap();
+    // Once 1e300 expires, the live shares are 1/4 and 3/4, not 0 and 1.
+    assert_eq!(state.update(1, 3.0).unwrap(), Some(0.625));
+    assert_eq!(state.current(), Some(0.625));
+}

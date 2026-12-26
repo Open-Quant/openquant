@@ -2,7 +2,7 @@
 title: Python Bindings Setup
 description: Build the PyO3 extension, install it into a virtual environment, and prove it imports.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-18'
 audience:
   - quant-dev
   - platform-engineering
@@ -19,6 +19,14 @@ For packaged releases, check [release status](/project/governance/#versioning-an
 
 Before you start: [Prerequisites](/setup/prerequisites/). You need a Rust
 toolchain, a linker, and `uv`.
+
+The commands use macOS/Linux paths, including in WSL2, the documented Windows
+setup. If you already have a native Windows toolchain configured, use
+`./.venv/Scripts/python.exe` for `.venv/bin/python` and
+`./.venv-wheel-check/Scripts/python.exe` for `.venv-wheel-check/bin/python`.
+Join shell commands wrapped with `\` onto one line, removing the continuation
+backslash. The dependency-floor rehearsal explicitly requires Linux; that
+section is not a Windows recipe.
 
 ## Setup
 
@@ -46,6 +54,53 @@ Re-run `maturin develop` after any Rust change before testing Python, then resta
 any interpreter or notebook kernel that already imported OpenQuant. Rebuilding
 the file does not replace the native library already loaded into a running process.
 Otherwise, you can test an older extension against newer Python source.
+
+### Record what the interpreter loaded
+
+Run this in a **fresh process**, with the same Python used for tests, from the
+repository root. Do not rebuild the extension concurrently. It reads the commit,
+working-tree status and imported file locations without rebuilding or synchronizing
+the environment:
+
+```python
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import openquant
+import openquant._core
+
+root = Path.cwd()
+assert (root / "crates/pyopenquant/Cargo.toml").is_file(), "run from the repository root"
+native = Path(openquant._core.__file__).resolve()
+receipt = {
+    "checkout_commit": subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root, text=True
+    ).strip(),
+    "working_tree": subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=normal"], cwd=root, text=True
+    ).splitlines(),
+    "python": sys.executable,
+    "package_path": str(Path(openquant.__file__).resolve()),
+    "native_path": str(native),
+    "native_sha256": hashlib.sha256(native.read_bytes()).hexdigest(),
+}
+print(json.dumps(receipt, indent=2))
+```
+
+The hash identifies the on-disk extension at the recorded path when read; it does
+**not** prove which source or build settings produced it. In a long-running process,
+a file replaced after import may differ from the native code already mapped in memory. Retain the build command, source revision and
+relevant local diff with it. A binary copied from another checkout needs its own
+build provenance; matching a version string or filename is not enough. If either
+import points elsewhere, resolve that mismatch before using a passing test as
+evidence for the selected source.
+
+For notebook results, also run the
+[inside-kernel probe](/workflows/notebook-research-workflow/#inspect-the-interpreter-inside-the-kernel).
+A shell receipt cannot establish what the notebook's named kernel loaded.
 
 ### Existing `just` shortcuts
 
@@ -119,6 +174,95 @@ installation. Both package paths should point into its `site-packages`, not `pyt
 in the source tree. Check from outside the checkout as well when investigating path problems.
 The install command also installs runtime dependencies; the wheel does not bundle NumPy,
 Polars or PyArrow. This is an import check, not the full test suite or cross-platform validation.
+
+### Test a CI wheel without compiling locally
+
+For a packaging review, an available wheel from the [release workflow](https://github.com/Open-Quant/openquant/blob/main/.github/workflows/release.yml)
+can replace the locally built wheel **in the separate test environment above**.
+First record the run and attempt, checked-out commit, platform/ABI, build job result,
+artifact name and SHA-256 of the downloaded wheel. Do not infer any of these from
+the package version or from the overall workflow result. If the artifact has expired,
+record that the check could not run; do not substitute a wheel from an unrelated commit.
+
+For a wheel from the exact checkout, use the repository's release smoke script from
+outside the checkout, with the wheel installed and no editable package or
+`PYTHONPATH` pointing back at the source:
+
+```bash
+/path/to/venv-wheel-check/bin/python -I /path/to/openquant/scripts/release/smoke_wheel.py \
+  --dist-name pyopenquant --version 0.1.0 --abi3
+```
+
+Use the candidate's own distribution metadata rather than hard-coding this
+version for future releases. Use `Scripts/python.exe` on Windows. Passing this
+test establishes the exercised **packaged** paths on that host. It does not test
+uncommitted Python changes, establish cross-platform support or prove the
+artifact was published to PyPI. A wheel from an earlier commit is not a drop-in
+replacement for qualifying the current source checkout.
+
+### Check the dependency floors on the same wheel
+
+Default dependency resolution can pass with newer packages while the documented
+minimum versions fail. For a release rehearsal, repeat the packaged smoke test in
+a second fresh **Linux x86-64, CPython 3.11** environment with the **same**
+compatible wheel. These versions are the lower bounds in
+[`pyproject.toml`](https://github.com/Open-Quant/openquant/blob/main/pyproject.toml)
+for this example; for a different candidate, check its own source and wheel
+metadata first.
+
+From outside the checkout, replace the two absolute paths and the expected
+version below with the candidate's values:
+
+```bash
+wheel="/absolute/path/to/compatible-candidate.whl"
+checkout="/absolute/path/to/the-candidate-source"
+expected_version="0.1.0"
+sha256sum "$wheel"
+uv venv --python 3.11 .venv-wheel-floor
+uv pip install --python .venv-wheel-floor/bin/python "$wheel" \
+  "numpy==1.26.0" "polars==1.28.1" "pyarrow==15.0.0"
+uv pip check --python .venv-wheel-floor/bin/python
+.venv-wheel-floor/bin/python -VV
+uv pip show --python .venv-wheel-floor/bin/python numpy polars pyarrow
+.venv-wheel-floor/bin/python -I "$checkout/scripts/release/smoke_wheel.py" \
+  --dist-name pyopenquant --version "$expected_version" --abi3
+```
+
+Use a new path if that environment already exists. Confirm the printed Python
+and dependency versions match the test matrix before scoring the result. Then
+save the following as `wheel_floor_bars.py` outside the checkout and run it with
+`.venv-wheel-floor/bin/python -I wheel_floor_bars.py`. This adds a specific
+call to the public Python bars wrapper, from Polars input through the native
+bar builder and back to Polars output. The wrapper passes lists to the native
+builder, so this does not separately test direct DataFrame interchange.
+
+```python
+import polars as pl
+from openquant.bars import build_tick_bars
+
+ticks = pl.DataFrame({
+    "ts": ["2025-01-02T14:30:01", "2025-01-02T14:30:02"],
+    "symbol": ["SYNTH", "SYNTH"],
+    "open": [10.0, 11.0],
+    "high": [10.0, 11.0],
+    "low": [10.0, 11.0],
+    "close": [10.0, 11.0],
+    "volume": [2.0, 3.0],
+})
+bars = build_tick_bars(ticks, ticks_per_bar=2)
+observed = bars.select("symbol", "n_obs", "open", "close", "volume", "dollar_value").rows()
+expected = [("SYNTH", 2, 10.0, 11.0, 5.0, 53.0)]
+if observed != expected:
+    raise RuntimeError(f"tick bars: expected {expected}, got {observed}")
+print("packaged tick-bar smoke passed")
+```
+
+The two timestamps are intentionally distinct. This checks a documented OHLCV
+adapter, not [same-timestamp raw trades](/workflows/point-in-time-data/#replay-a-pinned-raw-trade-archive).
+Keep the wheel hash, resolved versions and both smoke results together. A
+failure at install or runtime is evidence for that exact combination, separate
+from the default-dependency result. A pass covers only the exercised path on
+that interpreter and platform, not every supported dependency or platform.
 
 ## Smoke test the real surface
 

@@ -2,7 +2,7 @@
 title: End-to-end research journey
 description: Follow one synthetic dataset through bars, labels, training weights and walk-forward predictions.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-09'
 audience:
   - quant-dev
   - platform-engineering
@@ -138,7 +138,10 @@ baseline's frequency scores are validated as calibrated probabilities.
 
 Later folds may train on earlier test events once their labels resolve. This is an
 expanding walk-forward evaluation, not a final untouched holdout. Test labels may
-overlap each other, so their classification outcomes are not independent trials.
+overlap each other, so their classification outcomes are not independent trials. If you add
+parameter selection, first [audit which rows train each inner fold](/workflows/model-selection-holdout/#audit-whether-an-inner-fold-trains-on-later-data).
+A no-overlap check does not establish chronological training, and earlier
+walk-forward tests are not a substitute for reserving fresh final data.
 
 ## Read the artifact before the score
 

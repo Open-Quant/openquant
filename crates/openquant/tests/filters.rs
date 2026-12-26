@@ -142,3 +142,30 @@ fn z_score_checked_reports_timestamp_shape_mismatch() {
     assert!(matches!(err, FilterError::TimestampIndexOutOfBounds { index: _, available: _ }));
     assert!(err.to_string().contains("out of bounds"));
 }
+
+#[test]
+fn cusum_extreme_finite_ratios_preserve_log_threshold() {
+    // 2^600 / 2^-600 = 2^1200, outside binary64, but the log return is
+    // exactly 1200 ln 2 mathematically (~831.7766). Include both directions.
+    let low = 2.0_f64.powi(-600);
+    let high = 2.0_f64.powi(600);
+    let close = [low, high, low];
+    assert_eq!(
+        cusum_filter_indices(&close, Threshold::Scalar(832.0)).unwrap(),
+        Vec::<usize>::new()
+    );
+    assert_eq!(cusum_filter_indices(&close, Threshold::Scalar(831.0)).unwrap(), [1, 2]);
+}
+
+#[test]
+fn cusum_subnormal_ratio_rounding_does_not_inflate_event() {
+    // The exact ratio 3 * 2^-1076 is 0.75 subnormal ulp and rounds to
+    // one ulp. Its true log is ln(3) - 1076 ln(2), about -744.728.
+    let low = f64::from_bits(3);
+    let close = [4.0, low];
+    assert_eq!(cusum_filter_indices(&close, Threshold::Scalar(744.6)).unwrap(), [1]);
+    assert_eq!(
+        cusum_filter_indices(&close, Threshold::Scalar(745.0)).unwrap(),
+        Vec::<usize>::new()
+    );
+}

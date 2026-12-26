@@ -262,3 +262,71 @@ def test_constant_cpcv_returns_use_engine_zero_sharpe_convention(value):
         assert summary["mean_return"] == value
         assert summary["std_return"] == 0.0
         assert summary["sharpe"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("n_groups", "test_groups", "name"),
+    [(6.9, 2, "n_groups"), (6, 2.9, "test_groups"), (6, True, "test_groups")],
+)
+def test_path_count_rejects_lossy_counts(n_groups, test_groups, name):
+    with pytest.raises(ValueError, match=f"{name} must be an integer"):
+        bt.cpcv_path_count(n_groups, test_groups)
+
+
+@pytest.mark.parametrize(
+    ("name", "bad"),
+    [("n_groups", 6.9), ("test_groups", "2"), ("trials_count", 1.9), ("trials_count", True)],
+)
+def test_run_cpcv_rejects_lossy_counts(name, bad):
+    starts, ends = point_labels(12)
+    splits = cv.cpcv_splits(starts, ends, 6, 2)
+    returns = [split["test_indices"].astype(float) for split in splits]
+    options = {"n_groups": 6, "test_groups": 2, "pct_embargo": 0.0, **RUN}
+    options[name] = bad
+    with pytest.raises(ValueError, match=f"{name} must be an integer"):
+        bt.run_cpcv(starts, ends, returns, **options)
+
+
+def test_run_cpcv_rejects_masked_returns_and_preserves_exact_integer_counts():
+    starts, ends = point_labels(12)
+    splits = cv.cpcv_splits(starts, ends, 6, 2)
+    returns = [split["test_indices"].astype(float) for split in splits]
+    options = {
+        **RUN,
+        "n_groups": np.uint32(6),
+        "test_groups": np.int64(2),
+        "pct_embargo": 0.0,
+        "trials_count": np.uint64(2**53 + 1),
+    }
+    result = bt.run_cpcv(starts, ends, returns, **options)
+    assert result["path_count"] == bt.cpcv_path_count(np.int64(6), np.uint32(2)) == comb(5, 1)
+    assert result["diagnostics"]["trials_count"] == 2**53 + 1
+
+    clean_mask = np.ma.array(returns[0], mask=False)
+    assert bt.run_cpcv(starts, ends, [clean_mask, *returns[1:]], **options) == result
+    hidden = clean_mask.copy()
+    hidden.mask[0] = True
+    hidden.data[0] = 1e6
+    with pytest.raises(ValueError, match=r"split_returns\[0\] contains masked values"):
+        bt.run_cpcv(starts, ends, [hidden, *returns[1:]], **options)
+
+
+def test_assemble_cpcv_paths_rejects_masked_inputs():
+    starts, ends = point_labels(12)
+    splits = cv.cpcv_splits(starts, ends, 6, 2)
+    returns = [split["test_indices"].astype(float) for split in splits]
+    paths = cv.cpcv_paths(6, 2)
+    masked_paths = np.ma.array(paths, mask=False)
+    masked_paths.mask[0, 0] = True
+    with pytest.raises(ValueError, match="paths contains masked values"):
+        bt.assemble_cpcv_paths(returns, splits, masked_paths)
+    hidden = np.ma.array(returns[0], mask=False)
+    hidden.mask[0] = True
+    with pytest.raises(ValueError, match=r"split_values\[0\] contains masked values"):
+        bt.assemble_cpcv_paths([hidden, *returns[1:]], splits, paths)
+    hidden_index = np.ma.array(splits[0]["test_indices"], mask=False)
+    hidden_index.mask[0] = True
+    with pytest.raises(ValueError, match=r"splits\[0\].test_indices contains masked values"):
+        bt.assemble_cpcv_paths(
+            returns, [{**splits[0], "test_indices": hidden_index}, *splits[1:]], paths
+        )

@@ -130,3 +130,128 @@ test('sidebar disclosure respects reduced motion', () => {
   const css = fs.readFileSync(path.join(root, 'src/styles/starlight.css'), 'utf8');
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.sidebar-content\s+\.caret\s*\{\s*transition:\s*none/s);
 });
+
+test('home hero progressively reveals research layers without a control bar or caption', () => {
+  const nodes = walk(html());
+  assert.equal(nodes.filter(n => n.tagName === 'h1').length, 1);
+  assert.ok(nodes.some(n => n.tagName === 'oq-feature-study'));
+  const study=nodes.find(n=>n.tagName==='oq-feature-study');
+  const children=walk(study);
+  assert.ok(!children.some(n=>n.tagName==='figcaption' || n.tagName==='input'));
+  const plot=children.find(n=>attr(n,'role')==='slider');
+  assert.equal(attr(plot,'tabindex'),'0');
+  assert.equal(attr(plot,'aria-valuemax'),'100');
+  assert.ok(children.some(n=>n.tagName==='desc'&&text(n).includes('not measured investment performance')));
+  const source = fs.readFileSync(path.join(root, 'src/components/ResearchHero.astro'), 'utf8');
+  assert.match(source, /prefers-reduced-motion: reduce/);
+  assert.match(source, /IntersectionObserver/);
+  assert.match(source, /cancelAnimationFrame/);
+  assert.match(source, /CUSUM EVENTS/);
+});
+
+test('Rust-only module figures resolve under the deployment base with alt text and full-size links', () => {
+  for (const slug of ['combinatorial-optimization', 'etf-trick', 'fingerprint', 'hpc-parallel']) {
+    const nodes = walk(parse(fs.readFileSync(path.join(root, 'dist/modules', slug, 'index.html'), 'utf8')));
+    const url = `/openquant/figures/modules/${slug}.svg`;
+    const images = nodes.filter((node) => node.tagName === 'img' && attr(node, 'src')?.includes(`/${slug}.svg`));
+    assert.equal(images.length, 1, `${slug}: exactly one explanatory figure`);
+    assert.equal(attr(images[0], 'src'), url, `${slug}: image respects deployment base`);
+    assert.ok(attr(images[0], 'alt')?.trim(), `${slug}: meaningful alternative text`);
+    assert.ok(nodes.some((node) => node.tagName === 'a' && attr(node, 'href') === url
+      && text(node).includes('full-size figure')), `${slug}: zoomable full-size link`);
+    assert.ok(fs.existsSync(path.join(root, 'dist/figures/modules', `${slug}.svg`)), `${slug}: asset is staged`);
+  }
+});
+
+test('all sidebar disclosure groups start closed, including the current section', () => {
+  for (const page of ['agents/index.html', 'quickstart/index.html', 'modules/cross-validation/index.html']) {
+    const nodes = walk(parse(fs.readFileSync(path.join(root, 'dist', page), 'utf8')));
+    const sidebar = nodes.find(n => attr(n, 'id') === 'starlight__sidebar');
+    assert.ok(sidebar, page);
+    const groups = walk(sidebar).filter(n => n.tagName === 'details');
+    assert.ok(groups.length >= 7, page);
+    for (const group of groups) assert.equal(attr(group, 'open'), undefined, page);
+    assert.ok(walk(sidebar).some(n => attr(n, 'aria-current') === 'page'), 'Current page remains marked');
+  }
+});
+
+test('closed sidebar summaries identify the path to the current page', () => {
+  const modules = fs.readdirSync(path.join(root, 'src/content/docs/modules'))
+    .filter(file => file.endsWith('.md') && file !== 'index.md')
+    .map(file => `modules/${file.slice(0, -3)}/index.html`);
+  assert.ok(modules.length > 3, 'Check all authored module routes, not just a sample');
+  for (const page of ['agents/index.html', 'setup/local-build/index.html', ...modules]) {
+    const nodes = walk(parse(fs.readFileSync(path.join(root, 'dist', page), 'utf8')));
+    const sidebar = nodes.find(n => attr(n, 'id') === 'starlight__sidebar');
+    assert.ok(sidebar, page);
+    const groups = walk(sidebar).filter(n => n.tagName === 'details');
+    const links = walk(sidebar).filter(n => attr(n, 'aria-current') === 'page');
+    assert.equal(links.length, 1, `${page}: exactly one current page link in sidebar`);
+    assert.equal(attr(links[0], 'href'), `/openquant/${page.replace('index.html', '')}`, page);
+    let activeGroups = 0;
+    for (const group of groups) {
+      const summary = group.childNodes.find(n => n.tagName === 'summary');
+      const includesPage = walk(group).includes(links[0]);
+      assert.ok(summary, page);
+      assert.equal(attr(summary, 'data-current-section'), includesPage ? 'true' : undefined, page);
+      assert.equal(text(summary).includes('Current section'), includesPage, page);
+      assert.equal(attr(summary, 'aria-current'), undefined, 'Only the page link uses aria-current');
+      assert.equal(attr(group, 'open'), undefined, page);
+      activeGroups += Number(includesPage);
+    }
+    assert.ok(activeGroups >= (page.startsWith('modules/') ? 2 : 1), page);
+  }
+});
+
+test('rendered navigation keeps named native controls and list semantics', () => {
+  function pages(dir) {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const child = path.join(dir, entry.name);
+      if (entry.isDirectory() && !['api', '_astro', 'pagefind'].includes(entry.name)) return pages(child);
+      return entry.isFile() && entry.name === 'index.html' ? [child] : [];
+    });
+  }
+  // Inspect built content routes, plus both the API landing page and an unlisted leaf.
+  const paths = [...pages(path.join(root, 'dist')), ...['api/python', 'api/python/evaluation']
+    .map((route) => path.join(root, 'dist', route, 'index.html'))];
+  let checked = 0;
+  for (const file of paths) {
+    const nodes = walk(parse(fs.readFileSync(file, 'utf8')));
+    const sidebar = nodes.find((node) => attr(node, 'id') === 'starlight__sidebar');
+    if (!sidebar) continue; // Redirects, landing pages and other non-sidebar templates.
+    const label = path.relative(path.join(root, 'dist'), file);
+    const nav = nodes.find((node) => node.tagName === 'nav' && attr(node, 'aria-label') === 'Main');
+    assert.ok(nav && walk(nav).includes(sidebar), label);
+    const triggers = walk(nav).filter((node) => attr(node, 'popovertarget') === attr(sidebar, 'id'));
+    assert.equal(triggers.length, 1, label);
+    assert.equal(triggers[0].tagName, 'button', label);
+    assert.equal(text(triggers[0]).trim(), 'Menu', label);
+    assert.ok(!walk(sidebar).some((node) => node.tagName === 'sl-sidebar-state-persist'), label);
+    const disclosures = walk(sidebar).filter((node) => node.tagName === 'details');
+    assert.ok(disclosures.length > 0, label);
+    for (const disclosure of disclosures) {
+      const [summary, list] = disclosure.childNodes.filter((node) => node.tagName);
+      assert.equal(summary?.tagName, 'summary', label);
+      assert.ok(text(summary).trim(), label);
+      assert.equal(attr(summary, 'tabindex'), undefined, label);
+      assert.equal(attr(summary, 'role'), undefined, label);
+      assert.equal(attr(disclosure, 'open'), undefined, label);
+      assert.equal(list?.tagName, 'ul', label);
+      assert.equal(attr(list, 'role'), 'list', label);
+      assert.ok(walk(summary).filter((node) => node.tagName === 'svg')
+        .every((node) => attr(node, 'aria-hidden') === 'true'), label);
+    }
+    assert.equal(attr(walk(sidebar).find((node) => node.tagName === 'ul'), 'role'), 'list', label);
+    const current = walk(sidebar).filter((node) => attr(node, 'aria-current') === 'page');
+    const route = '/openquant/' + label.replace(/index\.html$/, '');
+    const samePageLinks = walk(sidebar).filter((node) => node.tagName === 'a' && attr(node, 'href') === route);
+    assert.equal(current.length, samePageLinks.length, label);
+    assert.ok(current.length <= 1, label);
+    if (current.length) assert.equal(current[0], samePageLinks[0], label);
+    if (label === 'api/python/evaluation/index.html') {
+      assert.equal(current.length, 0, 'Unlisted API leaves do not mark an index link as current');
+    }
+    checked++;
+  }
+  assert.ok(checked > 45, `Expected navigation coverage across the site, saw ${checked} pages`);
+});

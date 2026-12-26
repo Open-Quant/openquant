@@ -359,7 +359,16 @@ fn inverse_variance_weights(cov: &DMatrix<f64>, indices: &[usize]) -> Result<Vec
         }
         inv_diag.push(1.0 / v);
     }
-    let sum: f64 = inv_diag.iter().sum();
+    let mut sum: f64 = inv_diag.iter().sum();
+    if sum.is_infinite() && indices.iter().all(|&i| cov[(i, i)].is_finite()) {
+        // The normalized weights do not depend on the common scale. This keeps
+        // each reciprocal term at most one when individual terms or their sum overflow.
+        let min_var = indices.iter().map(|&i| cov[(i, i)]).fold(f64::INFINITY, f64::min);
+        for (inv, &i) in inv_diag.iter_mut().zip(indices) {
+            *inv = min_var / cov[(i, i)];
+        }
+        sum = inv_diag.iter().sum();
+    }
     if sum <= 0.0 {
         return Err(HrpError::NoData);
     }
@@ -374,7 +383,8 @@ fn cluster_variance(cov: &DMatrix<f64>, indices: &[usize]) -> Result<f64, HrpErr
             v += w[ii] * cov[(i, j)] * w[jj];
         }
     }
-    Ok(v.max(0.0))
+    // Floor rounding below zero, but keep NaN: `f64::max` would turn it into a riskless 0.
+    Ok(if v < 0.0 { 0.0 } else { v })
 }
 
 fn recursive_bisection_min_var(
@@ -401,12 +411,26 @@ fn recursive_bisection_min_var(
             let right = &split[i + 1];
             let lv = cluster_variance(covariance, left)?;
             let rv = cluster_variance(covariance, right)?;
-            let a = 1.0 - lv / (lv + rv + f64::EPSILON);
+            // No absolute epsilon in the denominator: it would make the split depend on the
+            // covariance's scale. Both variances zero splits evenly.
+            let total = lv + rv;
+            let (left_share, right_share) = if total == 0.0 {
+                (0.5, 0.5)
+            } else if total.is_infinite() && lv.is_finite() && rv.is_finite() {
+                let scale = lv.max(rv);
+                let (left_risk, right_risk) = (lv / scale, rv / scale);
+                let scaled_total = left_risk + right_risk;
+                // Compute both shares: subtracting a rounded 1 would erase a small weight.
+                (right_risk / scaled_total, left_risk / scaled_total)
+            } else {
+                let left_share = 1.0 - lv / total;
+                (left_share, 1.0 - left_share)
+            };
             for &idx in left {
-                weights[idx] *= a;
+                weights[idx] *= left_share;
             }
             for &idx in right {
-                weights[idx] *= 1.0 - a;
+                weights[idx] *= right_share;
             }
         }
         clustered = split;

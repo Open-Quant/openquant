@@ -211,3 +211,41 @@ def test_strategy_risk_sensitivity_validates_through_strategy_risk():
         ev.strategy_risk_sensitivity(1.0, 260.0, 0.005, -0.01)
     with pytest.raises(ValueError):
         ev.strategy_risk_sensitivity(0.6, 260.0, -0.01, 0.005)
+
+
+@pytest.mark.parametrize("wrong_probability", [0.0, 1e-16, 1.1e-15, 1e-12, 1e-9])
+def test_meta_label_log_loss_preserves_small_negative_label_losses(wrong_probability):
+    # 80-digit decimal reference: a correct class-0 prediction costs
+    # -ln(1-p), including predicted p smaller than one ulp at 1.
+    from decimal import Decimal, localcontext
+
+    with localcontext() as ctx:
+        ctx.prec = 80
+        correct = Decimal(1) - max(Decimal(wrong_probability), Decimal("1e-15"))
+        expected = float(-correct.ln())
+    loss = ev.meta_label_metrics([0], [wrong_probability])["log_loss"]
+    assert loss == pytest.approx(expected, rel=2e-15, abs=0)
+
+
+def test_efficiency_report_reuses_return_moments_and_trial_hurdle(monkeypatch):
+    returns = _series(n=25)
+    trial_sharpes = [0.01, -0.02, 0.04, 0.0, 0.03]
+    original_moments = ev._return_moments
+    original_hurdle = ev.expected_max_sharpe
+    series_calls = []
+    hurdle_calls = []
+
+    def tracked_moments(series):
+        series_calls.append(series)
+        return original_moments(series)
+
+    def tracked_hurdle(count, std):
+        hurdle_calls.append((count, std))
+        return original_hurdle(count, std)
+
+    monkeypatch.setattr(ev, "_return_moments", tracked_moments)
+    monkeypatch.setattr(ev, "expected_max_sharpe", tracked_hurdle)
+    out = ev.efficiency_stats(iter(returns), benchmark_returns=0.002, trial_sharpes=trial_sharpes)
+    assert out["dsr"] is not None and out["psr"] is not None
+    assert series_calls == [returns, [r - 0.002 for r in returns]]
+    assert len(hurdle_calls) == 1

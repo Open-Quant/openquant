@@ -231,6 +231,34 @@ pub(crate) fn signed_origin_slope(response: &[f64], regressor: &[f64]) -> f64 {
     }
 }
 
+/// Correctly round `lower + fraction * (upper - lower)` for finite operands.
+/// Called only for overflowing finite quantile spans, with `fraction` in `[0, 1]`.
+pub(crate) fn finite_interpolation(lower: f64, upper: f64, fraction: f64) -> f64 {
+    let mut positive = Big::default();
+    let mut negative = Big::default();
+    // Keep all three products exact, including the subtraction implicit in
+    // (1 - fraction). Rounding that coefficient first can erase cancellation.
+    for (x, y) in [(lower, 1.0), (upper, fraction), (-lower, fraction)] {
+        let (mx, ex) = integer_parts(x);
+        let (my, ey) = integer_parts(y);
+        let sum = if x.is_sign_negative() != y.is_sign_negative() {
+            &mut negative
+        } else {
+            &mut positive
+        };
+        sum.add_product(mx as u128 * my as u128, (ex + ey + 2148) as usize);
+    }
+    let mut denominator = Big::default();
+    denominator.add_product(1, 2148);
+    if positive.compare(&negative) == Ordering::Less {
+        negative.subtract(&positive);
+        -rounded_ratio(&negative, &denominator)
+    } else {
+        positive.subtract(&negative);
+        rounded_ratio(&positive, &denominator)
+    }
+}
+
 /// Correctly round `side * (end / start - 1)` for finite positive start,
 /// finite nonnegative end and finite side, without rounding intermediate products.
 pub(crate) fn scaled_return(end: f64, start: f64, side: f64) -> Option<f64> {
@@ -263,6 +291,45 @@ pub(crate) fn scaled_return(end: f64, start: f64, side: f64) -> Option<f64> {
         (rounded_ratio(&end_product, &denominator), side.is_sign_negative())
     };
     Some(if negative { -magnitude } else { magnitude })
+}
+
+/// Recover a finite-input sum of triple products after exceptional ordinary arithmetic.
+/// Round only the final signed sum. Nonfinite operands retain the ordinary result.
+#[cold]
+pub(crate) fn exact_triple_sum_or(
+    terms: impl Iterator<Item = (f64, f64, f64)>,
+    ordinary: f64,
+) -> f64 {
+    let mut positive = Big::default();
+    let mut negative = Big::default();
+    for (x, y, z) in terms {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return ordinary;
+        }
+        let (mx, ex) = integer_parts(x);
+        let (my, ey) = integer_parts(y);
+        let (mz, ez) = integer_parts(z);
+        // All products share a 2^-3222 unit. Split a 159-bit mantissa into two
+        // u128 partial products; never multiply all three into a single u128.
+        let pair = mx as u128 * my as u128;
+        let shift = (ex + ey + ez + 3222) as usize;
+        let accumulator = if x.is_sign_negative() ^ y.is_sign_negative() ^ z.is_sign_negative() {
+            &mut negative
+        } else {
+            &mut positive
+        };
+        accumulator.add_product((pair as u64) as u128 * mz as u128, shift);
+        accumulator.add_product((pair >> 64) * mz as u128, shift + 64);
+    }
+    let mut unit_denominator = Big::default();
+    unit_denominator.add_product(1, 3222);
+    if positive.compare(&negative) == Ordering::Less {
+        negative.subtract(&positive);
+        -rounded_ratio(&negative, &unit_denominator)
+    } else {
+        positive.subtract(&negative);
+        rounded_ratio(&positive, &unit_denominator)
+    }
 }
 
 /// Compare `side * (price / start - 1)` with `multiple * target` exactly
@@ -503,6 +570,29 @@ pub(crate) fn recover_overflowed_mean(values: &[f64], ordinary_mean: f64) -> f64
     } else {
         result
     }
+}
+
+/// Recover a nonempty mean of nonnegative differences between finite binary64 pairs.
+/// Sum the original operands in minimum-subnormal units, even when peak - value
+/// overflows, and round once after dividing by the count.
+#[cold]
+pub(crate) fn mean_of_nonnegative_differences(
+    pairs: impl Iterator<Item = (f64, f64)>,
+    count: usize,
+) -> f64 {
+    let mut positive = Big::default();
+    let mut negative = Big::default();
+    for (peak, value) in pairs {
+        for term in [peak, -value] {
+            let (mantissa, exponent) = integer_parts(term);
+            let sum = if term.is_sign_negative() { &mut negative } else { &mut positive };
+            sum.add_product(mantissa as u128, (exponent + 1074) as usize);
+        }
+    }
+    positive.subtract(&negative);
+    let mut denominator = Big::default();
+    denominator.add_product(count as u128, 1074);
+    rounded_ratio(&positive, &denominator)
 }
 
 #[cfg(test)]

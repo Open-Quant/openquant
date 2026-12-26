@@ -91,6 +91,8 @@ export default defineConfig({
         // Derives each page's status pill from its `status` frontmatter rather
         // than from hand-written markup in `banner.content`.
         Banner: './src/components/DocStatusBanner.astro',
+        Hero: './src/components/ResearchHero.astro',
+        Sidebar: './src/components/CollapsedSidebar.astro',
       },
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/Open-Quant/openquant' },
@@ -103,6 +105,7 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Getting Started',
+          collapsed: true,
           items: [
             { label: 'Overview', link: '/' },
             { label: 'For humans: Quickstart', link: '/quickstart/' },
@@ -111,20 +114,24 @@ export default defineConfig({
         },
         {
           label: 'Setup',
+          collapsed: true,
           items: [{ autogenerate: { directory: 'setup' } }],
         },
         {
           label: 'Workflows',
+          collapsed: true,
           items: [{ autogenerate: { directory: 'workflows' } }],
         },
         {
           // The research gallery (runbooks/index.md, generated from the executed
           // notebooks by scripts/docs/generate_site_pages.py) and one page per runbook.
           label: 'Research',
+          collapsed: true,
           items: [{ autogenerate: { directory: 'runbooks' } }],
         },
         {
           label: 'Modules',
+          collapsed: true,
           items: [
             { label: 'All Modules', link: '/modules/' },
             {
@@ -141,7 +148,6 @@ export default defineConfig({
               collapsed: true,
               items: [
                 { slug: 'modules/labeling' },
-                { slug: 'modules/bet-sizing' },
               ],
             },
             {
@@ -172,9 +178,10 @@ export default defineConfig({
               ],
             },
             {
-              label: 'Ch 10–12: Backtesting',
+              label: 'Ch 10–13: Bet Sizing & Backtesting',
               collapsed: true,
               items: [
+                { slug: 'modules/bet-sizing' },
                 { slug: 'modules/backtesting-engine' },
                 { slug: 'modules/synthetic-backtesting' },
               ],
@@ -228,6 +235,15 @@ export default defineConfig({
               ],
             },
             {
+              label: 'Point-in-time Inputs',
+              collapsed: true,
+              items: [
+                { slug: 'modules/provenance' },
+                { slug: 'modules/feature-assembly' },
+                { slug: 'modules/availability' },
+              ],
+            },
+            {
               label: 'Python Modules',
               collapsed: true,
               items: [
@@ -245,6 +261,7 @@ export default defineConfig({
         },
         {
           label: 'Reference',
+          collapsed: true,
           items: [
             { slug: 'module-reference/api-task-guide' },
             { slug: 'module-reference/by-afml-chapter' },
@@ -260,6 +277,7 @@ export default defineConfig({
           // benchmarks/ and CHANGELOG.md. The five governance stubs were folded into
           // project/governance.md.
           label: 'Project',
+          collapsed: true,
           items: [
             { slug: 'project/governance' },
             { slug: 'project/performance' },

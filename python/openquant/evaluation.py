@@ -27,18 +27,24 @@ import hashlib
 import json
 import math
 import os
+import sys
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Context, Decimal, localcontext
 from fractions import Fraction
+from numbers import Integral
 from pathlib import Path
 from statistics import NormalDist
 from statistics import mean as _exact_mean
 from typing import Any
 
+import numpy as np
+
 from . import _core
+from .cross_validation import _count
 
 _bs = _core.backtest_stats
 _sr = _core.strategy_risk
@@ -182,7 +188,10 @@ def probabilistic_sharpe_ratio(returns: Iterable[float], benchmark_sr: float = 0
     path is slower and can differ from passing rounded moments to the native API.
     """
     r = _as_returns(returns)
-    m = _return_moments(r)
+    return _psr_from_moments(r, _return_moments(r), benchmark_sr)
+
+
+def _psr_from_moments(r: list[float], m: ReturnMoments, benchmark_sr: float) -> float:
     benchmark_sr = _finite(benchmark_sr, "benchmark_sr")
     if _needs_precise_sharpe_variance(m):
         with localcontext(Context(prec=80)):
@@ -196,6 +205,7 @@ def expected_max_sharpe(n_trials: int, sharpe_std: float) -> float:
     """SR0: the expected maximum per-period Sharpe ratio of `n_trials` skill-less trials.
 
     SR0 = σ_SR·[(1 - γ)·Z⁻¹(1 - 1/N) + γ·Z⁻¹(1 - 1/(N·e))], γ the Euler–Mascheroni constant.
+    `n_trials` accepts Python and NumPy integer scalars, but not booleans or floats.
     """
     n = _n_trials(n_trials)
     sd = _sharpe_std(sharpe_std)
@@ -221,15 +231,22 @@ def deflated_sharpe_ratio(
     standard deviation of their Sharpe ratios. `TrialRegistry.deflated_sharpe_ratio`
     takes both from a registry.
     """
+    return probabilistic_sharpe_ratio(
+        returns, _trial_benchmark(trial_sharpes, n_trials, sharpe_std)
+    )
+
+
+def _trial_benchmark(
+    trial_sharpes: Sequence[float] | None, n_trials: int | None, sharpe_std: float | None
+) -> float:
     if trial_sharpes is not None:
         if n_trials is not None or sharpe_std is not None:
             raise ValueError("pass trial_sharpes or (n_trials, sharpe_std), not both")
         sharpes = _as_trial_sharpes(trial_sharpes)
-        n_trials, sharpe_std = len(sharpes), _population_std(sharpes)
-    elif n_trials is None or sharpe_std is None:
+        return expected_max_sharpe(len(sharpes), _population_std(sharpes))
+    if n_trials is None or sharpe_std is None:
         raise ValueError("pass trial_sharpes, or both n_trials and sharpe_std")
-    sr0 = expected_max_sharpe(n_trials, sharpe_std)
-    return probabilistic_sharpe_ratio(returns, sr0)
+    return expected_max_sharpe(n_trials, sharpe_std)
 
 
 def minimum_track_record_length(
@@ -309,15 +326,11 @@ def efficiency_stats(
         information_ratio = _return_moments(excess).sharpe * math.sqrt(ppy)
     except _ConstantReturns:
         information_ratio = math.nan
-    psr = probabilistic_sharpe_ratio(r, benchmark_sr)
+    psr = _psr_from_moments(r, m, benchmark_sr)
     dsr = sr0 = None
     if trial_sharpes is not None or n_trials is not None or sharpe_std is not None:
-        dsr = deflated_sharpe_ratio(r, trial_sharpes, n_trials=n_trials, sharpe_std=sharpe_std)
-        if trial_sharpes is not None:
-            sharpes = _as_trial_sharpes(trial_sharpes)
-            sr0 = expected_max_sharpe(len(sharpes), _population_std(sharpes))
-        else:
-            sr0 = expected_max_sharpe(n_trials, sharpe_std)  # type: ignore[arg-type]
+        sr0 = _trial_benchmark(trial_sharpes, n_trials, sharpe_std)
+        dsr = _psr_from_moments(r, m, sr0)
     return {
         "n_obs": m.n_obs,
         "mean": m.mean,
@@ -401,11 +414,11 @@ def _precise_sharpe_difference_and_variance(
 
 
 def _n_trials(n_trials: int) -> int:
-    if isinstance(n_trials, bool) or not isinstance(n_trials, int):
+    if isinstance(n_trials, bool) or not isinstance(n_trials, Integral):
         raise TypeError(f"n_trials must be an int, got {type(n_trials).__name__}")
     if n_trials < 2:
         raise ValueError(f"n_trials must be at least 2, got {n_trials}")
-    return n_trials
+    return int(n_trials)
 
 
 def _sharpe_std(sharpe_std: float) -> float:
@@ -452,18 +465,17 @@ def meta_label_metrics(
     the share of mistakes times about 34.5.
     """
     labels = [_binary(v) for v in meta_labels]
-    preds = [float(v) for v in meta_predictions]
+    preds = [
+        v if type(v) is float and 0.0 <= v <= 1.0 else _meta_probability(v, "meta_predictions")
+        for v in meta_predictions
+    ]
     if len(labels) != len(preds):
         raise ValueError(
             f"meta_labels and meta_predictions differ in length: {len(labels)} vs {len(preds)}"
         )
     if not labels:
         raise ValueError("meta_labels must not be empty")
-    if not all(math.isfinite(p) and 0.0 <= p <= 1.0 for p in preds):
-        raise ValueError("meta_predictions must be probabilities or decisions in [0, 1]")
-    threshold = float(threshold)
-    if not 0.0 < threshold <= 1.0:
-        raise ValueError(f"threshold must be in (0, 1], got {threshold}")
+    threshold = _meta_probability(threshold, "threshold", strictly_positive=True)
 
     act = [p >= threshold for p in preds]
     tp = sum(1 for y, a in zip(labels, act) if a and y == 1)
@@ -495,14 +507,54 @@ _LOG_LOSS_EPS = 1e-15
 
 
 def _log_loss(labels: Sequence[int], preds: Sequence[float]) -> float:
-    total = math.fsum(
-        -math.log(min(max(p if y == 1 else 1.0 - p, _LOG_LOSS_EPS), 1.0 - _LOG_LOSS_EPS))
-        for y, p in zip(labels, preds)
-    )
-    return total / len(labels)
+    def row_loss(y: int, p: float) -> float:
+        # When the prediction is confidently correct, use the wrong-class
+        # probability directly; forming 1 - p near p = 0 loses precision.
+        if y == 0 and p <= 0.5:
+            return -math.log1p(-max(p, _LOG_LOSS_EPS))
+        if y == 1 and p >= 0.5:
+            return -math.log1p(-max(1.0 - p, _LOG_LOSS_EPS))
+        correct = p if y == 1 else 1.0 - p
+        return -math.log(max(correct, _LOG_LOSS_EPS))
+
+    return math.fsum(row_loss(y, p) for y, p in zip(labels, preds)) / len(labels)
+
+
+def _meta_probability(value: Any, name: str, *, strictly_positive: bool = False) -> float:
+    # Normal Python floats take the cheap path; non-float exact or extended
+    # values must be checked before binary64 narrowing can round them to 0 or 1.
+    if type(value) is float:
+        narrowed = value
+    else:
+        if (
+            isinstance(value, (complex, np.complexfloating))
+            or (isinstance(value, Decimal) and not value.is_finite())
+            or (isinstance(value, (Decimal, Fraction, np.floating)) and not 0 <= value <= 1)
+        ):
+            raise _meta_probability_error(name, strictly_positive)
+        try:
+            narrowed = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise _meta_probability_error(name, strictly_positive) from exc
+    if not 0 <= narrowed <= 1 or (strictly_positive and narrowed == 0.0):
+        raise _meta_probability_error(name, strictly_positive)
+    return narrowed
+
+
+def _meta_probability_error(name: str, strictly_positive: bool) -> ValueError:
+    interval = "(0, 1]" if strictly_positive else "[0, 1]"
+    return ValueError(f"{name} must contain real probabilities in {interval}")
 
 
 def _binary(value: Any) -> int:
+    if type(value) is int or type(value) is float or type(value) is bool:
+        if value not in (0, 1):
+            raise ValueError(f"meta_labels must be 0 or 1, got {value!r}")
+        return int(value)
+    if isinstance(value, (complex, np.complexfloating)) or (
+        isinstance(value, Decimal) and not value.is_finite()
+    ):
+        raise ValueError(f"meta_labels must be 0 or 1, got {value!r}")
     if value in (0, 1):
         return int(value)
     raise ValueError(f"meta_labels must be 0 or 1, got {value!r}")
@@ -547,8 +599,8 @@ def strategy_failure_probability(
             years_elapsed=float(years_elapsed),
             target_sharpe=float(target_sharpe),
             investor_horizon_years=float(investor_horizon_years),
-            bootstrap_iterations=int(bootstrap_iterations),
-            seed=int(seed),
+            bootstrap_iterations=_count(bootstrap_iterations, "bootstrap_iterations"),
+            seed=_count(seed, "seed"),
             kde_bandwidth=None if kde_bandwidth is None else float(kde_bandwidth),
         )
     )
@@ -584,16 +636,61 @@ def strategy_risk_sensitivity(
     a = down / d
     variance = p * (1.0 - p)
     theta = math.sqrt(n / variance)
+    # Squaring a valid payout spread can overflow or underflow even when every
+    # derivative is representable. Keep the ordinary float path; recover only
+    # exceptional arithmetic with a context independent of the caller's Decimal settings.
+    denominator = 2.0 * variance**1.5
+    squared_spread = d * d
+    partials: tuple[float, float, float, float] | None = None
+    if denominator >= sys.float_info.min and squared_spread >= sys.float_info.min:
+        partials = (
+            math.sqrt(n) * (p * (1.0 + 2.0 * a) - a) / denominator,
+            sharpe / (2.0 * n),
+            -theta * down / squared_spread,
+            theta * up / squared_spread,
+        )
+    # Recover derivatives near cancellation too: finite nonzero intermediates
+    # can lose most relative accuracy near a stationary point or zero mean.
+    cancellation_tolerance = math.sqrt(sys.float_info.epsilon)
+    precision_term = p * (1.0 + 2.0 * a)
+    cancellation = abs(precision_term - a) <= cancellation_tolerance * (
+        abs(precision_term) + abs(a)
+    ) or abs(p + a) <= cancellation_tolerance * (abs(p) + abs(a))
+    if (
+        cancellation
+        or partials is None
+        or not all(math.isfinite(value) and value != 0.0 for value in partials)
+    ):
+        with localcontext(Context(prec=100)):
+            dp, dn, du, dd = map(Decimal.from_float, (p, n, up, down))
+            spread = du - dd
+            var = dp * (1 - dp)
+            scale = (dn / var).sqrt()
+            # Cancel rational terms exactly before converting to Decimal. Even
+            # 100 digits can erase a representable residual for binary64 inputs.
+            fp, fu, fd = map(Fraction, (p, up, down))
+            mean_ratio = fp + fd / (fu - fd)
+            precision_ratio = (fp * fu - (1 - fp) * fd) / (fu - fd)
+            mean_term = Decimal(mean_ratio.numerator) / Decimal(mean_ratio.denominator)
+            precision_term_exact = Decimal(precision_ratio.numerator) / Decimal(
+                precision_ratio.denominator
+            )
+            partials = (
+                float(dn.sqrt() * precision_term_exact / (2 * var * var.sqrt())),
+                float(scale * mean_term / (2 * dn)),
+                float(-scale * dd / spread**2),
+                float(scale * du / spread**2),
+            )
     implied = margin = None
     if target_sharpe is not None:
         implied = _sr.implied_precision_asymmetric(float(target_sharpe), n, up, down)
         margin = p - implied
     return {
         "sharpe": sharpe,
-        "d_sharpe_d_precision": math.sqrt(n) * (p * (1.0 + 2.0 * a) - a) / (2.0 * variance**1.5),
-        "d_sharpe_d_frequency": sharpe / (2.0 * n),
-        "d_sharpe_d_pi_plus": -theta * down / (d * d),
-        "d_sharpe_d_pi_minus": theta * up / (d * d),
+        "d_sharpe_d_precision": partials[0],
+        "d_sharpe_d_frequency": partials[1],
+        "d_sharpe_d_pi_plus": partials[2],
+        "d_sharpe_d_pi_minus": partials[3],
         "implied_precision": implied,
         "precision_margin": margin,
     }
@@ -625,6 +722,10 @@ class TrialRegistry:
     count. Recording a configuration that is already registered replaces its entry: re-running
     the same notebook does not inflate the trial count. Two processes recording at the same
     instant can still lose one write; the registry is not a database.
+    Input configurations and returned trials are detached snapshots: mutating them
+    cannot change the registry's stored configuration/hash association. Loading rejects
+    duplicate hashes, nonfinite/non-numeric moments, and observation counts below 3.
+    This is structural validation, not authentication of the recorded research.
     """
 
     def __init__(self, path: str | os.PathLike[str]) -> None:
@@ -638,8 +739,8 @@ class TrialRegistry:
 
     @property
     def trials(self) -> list[Trial]:
-        """The registered trials, oldest first."""
-        return list(self._trials)
+        """Detached snapshots of registered trials, oldest first."""
+        return deepcopy(self._trials)
 
     @property
     def n_trials(self) -> int:
@@ -678,13 +779,13 @@ class TrialRegistry:
             n_obs=m.n_obs,
             skewness=m.skewness,
             kurtosis=m.kurtosis,
-            config=config,
+            config=deepcopy(config),
         )
         trials = [t for t in self._load() if t.config_hash != trial.config_hash]
         trials.append(trial)
         self._write(trials)
         self._trials = trials
-        return trial
+        return deepcopy(trial)
 
     def sharpe_std(self) -> float:
         """Standard deviation (population) of the registered per-period Sharpe ratios."""
@@ -721,8 +822,25 @@ class TrialRegistry:
         if not isinstance(payload, Mapping) or payload.get("schema") != REGISTRY_SCHEMA:
             raise ValueError(f"{self._path} is not a schema-{REGISTRY_SCHEMA} trial registry")
         try:
-            return [Trial(**entry) for entry in payload["trials"]]
-        except (KeyError, TypeError) as exc:
+            entries = payload["trials"]
+            if not isinstance(entries, list):
+                raise ValueError("trials must be a JSON array")
+            trials = [Trial(**entry) for entry in entries]
+            seen: set[str] = set()
+            for trial in trials:
+                if not isinstance(trial.config_hash, str):
+                    raise ValueError("config_hash must be a string")
+                if trial.config_hash in seen:
+                    raise ValueError("duplicate config_hash")
+                seen.add(trial.config_hash)
+                if type(trial.n_obs) is not int or trial.n_obs < 3:
+                    raise ValueError("n_obs must be an integer of at least 3")
+                for name in ("sharpe", "skewness", "kurtosis"):
+                    value = getattr(trial, name)
+                    if type(value) not in (int, float) or not math.isfinite(value):
+                        raise ValueError(f"{name} must be a finite number")
+            return trials
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"{self._path} has a malformed trial entry: {exc}") from exc
 
     def _write(self, trials: list[Trial]) -> None:

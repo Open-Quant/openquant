@@ -35,7 +35,7 @@ export const GET: APIRoute = async ({ site }) => {
     { slug: 'setup/python-bindings', purpose: 'Install or rebuild Python bindings; verify the imported extension before testing.' },
     { slug: 'workflows/rust-core-workflow', purpose: 'Follow a Rust component walkthrough and inspect alignment, numerical conventions and its synthetic-input limits.' },
     { slug: 'workflows/notebook-research-workflow', purpose: 'Run or reproduce notebooks with the correct tier, environment and evidence.' },
-    { slug: 'workflows/point-in-time-data', purpose: 'Select revisions available at a research cutoff; distinguish synthetic selection checks and content/policy identity from provider-history evidence.' },
+    { slug: 'workflows/point-in-time-data', purpose: 'Select revisions at a research cutoff; distinguish pinned archive replay from cut-scoped packet coverage and verified provider history.' },
     { slug: 'modules/provenance', purpose: 'Select supplied revisions before cleaning and bind exact typed values through stable-ID rejoining, without claiming provider authentication.' },
     { slug: 'modules/feature-assembly', purpose: 'Require complete declared source fields, retain ordered lineage and missing-input exclusions, and inspect coverage without assuming representativeness.' },
     { slug: 'modules/availability', purpose: 'Intersect original training indices with explicit source-availability and label-maturity boundaries; keep purging and learned preprocessing separate.' },

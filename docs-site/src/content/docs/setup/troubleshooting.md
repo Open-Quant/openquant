@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Symptom, cause and fix for the failures you actually hit building OpenQuant.
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-14'
 audience:
   - quant-dev
   - platform-engineering
@@ -16,6 +16,43 @@ machine while writing this page; entries marked **not reproduced** are
 derived from reading the source or the CI configuration and have not been
 observed in the original troubleshooting session. **Source-checked** entries identify
 implementation behavior without claiming the failure was reproduced on your machine.
+
+## Find the first failing stage
+
+Read the first substantive error, not only the final nonzero exit. Start with the
+row matching the command you ran; a later stage cannot diagnose an earlier one.
+
+| Where it fails | Start here | Preserve while diagnosing |
+| --- | --- | --- |
+| Resolving or installing dependencies | [`uv sync` build errors](#uv-sync-fails-with-an-opaque-pep517-build-wheel-error) | Full log and lockfile; separate dependency setup from the native build |
+| Finding the build tool | [`maturin` not found](#maturin-command-not-found) | Selected interpreter and development dependencies |
+| Compiling for the wrong CPU | [Architecture mismatch](#rust-toolchain-and-python-interpreter-disagree-on-architecture) | Rust target and Python architecture, not only operating system |
+| Importing after a build | [Import failures](#import-openquant-fails-after-a-successful-build) | Package and binary locations; restart processes that loaded an older extension |
+| Running a function on your data | [Input-error guide](/setup/input-errors/) | Exact shape, time units and row order; do not relax validation to force success |
+| Importing notebook tooling before it starts | [Missing notebook dependencies](#nbformat-or-nbclient-cannot-be-imported) | Launcher path and failed module; this is not a kernel startup or Rust failure |
+| Starting a notebook kernel | [Kernel startup failures](#a-notebook-fails-before-its-first-cell) | Kernel interpreter and the first startup exception; distinguish it from a failing cell |
+| Comparing notebook outputs and seeing `stale` | [Read the notebook diff](/workflows/notebook-research-workflow/#explain-a-stale-result-before-regenerating) | Baseline revision, comparison mode, and the first changed source, output, or figure |
+| Building or checking the website | [Docs quality gates](/setup/local-build/#documentation-quality-gates) | First failed gate and which later gates did not run |
+
+If the [quickstart](/quickstart/) runs but prints `promote_candidate: False`,
+setup has not failed. That is a research decision from its synthetic example,
+not a request to reinstall or tune thresholds until it passes.
+
+## A package install reports no matching distribution
+
+**Source-checked** — OpenQuant is pre-release. The intended Python distribution is
+`pyopenquant`, but the Python import is `openquant`; neither a `0.1.0` manifest nor a
+changelog heading means a wheel has been published. Installing a similarly named package
+is not a substitute for this repository. An available [CI wheel](/setup/python-bindings/#test-a-ci-wheel-without-compiling-locally)
+can support an isolated packaging check; it is not a registry release or evidence
+that a separate source checkout has been tested.
+
+Use the [source setup](/setup/python-bindings/) and then the
+[package identity receipt](/setup/python-bindings/#record-what-the-interpreter-loaded).
+If a future release is available, check its exact version, Python version and wheel
+platform against the release files. A version that exists but has no compatible wheel
+is a different problem from an unpublished distribution. Do not bypass package-index
+security or replace dependencies with an unrelated name to force installation.
 
 ## Rust toolchain and Python interpreter disagree on architecture
 
@@ -272,6 +309,10 @@ partial bar and start the next call with a new anchor. A calendar-date boundary
 does not in general fix either problem. The Python wrappers do not expose
 state to carry an unfinished bar into the next call.
 
+The [executed chunk-boundary comparison](/modules/data-structures/#decide-where-aggregation-state-resets)
+shows a case where both paths return two time bars but their member rows differ.
+Compare complete records when checking a proposed batching change, not only bar counts.
+
 If one complete symbol still exceeds the memory budget, use more memory or
 implement state-preserving streaming and verify it against a single-pass
 reference. There is no general safe chunk size for the existing wrappers.
@@ -280,19 +321,44 @@ reference. There is no general safe chunk size for the existing wrappers.
 come from `python/openquant/bars.py` and the Rust bar builders; no peak-memory
 profile was measured here.
 
+## Run or imbalance bars close at unexpected trades
+
+First distinguish the stopping statistic from the output's observation count and
+unsigned volume. These native builders take ordered trade lists, not the frame
+wrapper, and they implement fixed-threshold variants rather than AFML's adaptive
+expectations.
+
+| Symptom | Check |
+| --- | --- |
+| A flat price extends a run | After a signed price change, a tie inherits that sign and counts toward the run. Initial ties have sign zero. |
+| The second bar needs more rows than expected | Direction resets after every completed bar. Its first trade and subsequent initial ties are unsigned, even when the previous bar ended with a nonzero sign. |
+| Tick imbalance closes but a run does not | Opposite signs subtract from imbalance but break a consecutive run. The [reversal example](/modules/data-structures/#separate-consecutive-runs-from-net-imbalance) distinguishes them. |
+| Reported volume greatly exceeds the imbalance threshold | Every trade contributes to reported volume, including unsigned and negatively signed trades. The threshold instead tests the absolute signed sum in the selected units. |
+| A flat path yields no bars at a positive threshold | No direction is established; a large total volume alone cannot close an imbalance bar. The unfinished tail is dropped. |
+
+Use the [row-by-row reset trace](/modules/data-structures/#trace-direction-across-a-completed-bar)
+and [weighted totals example](/modules/data-structures/#distinguish-signed-activity-from-reported-totals)
+as small reproducers. Compare exact first/last timestamps and full bar records,
+then preserve the raw input, builder, threshold units and loaded revision in the
+report. Do not adjust the threshold just to make counts match another library:
+first reconcile its tie, reset and adaptive-threshold policies. The current reset
+policy is under discussion in [#279](https://github.com/Open-Quant/openquant/issues/279).
+
 ## The slow structural-break test looks stalled
 
 **Symptom** — `cargo test` sits on `test_sadf_test` for a long time.
 
-**Cause** — it is not stalled. The test is annotated in
+**Cause** — this case is deliberately slow; a quiet terminal alone does not
+establish a hang. The test is annotated in
 `crates/openquant/tests/structural_breaks.rs`:
 
 ```rust
 #[ignore = "long-running hotspot; run explicitly with `cargo test -p openquant --test structural_breaks test_sadf_test -- --ignored`"]
 ```
 
-It is excluded from the default run, so if you are seeing it you passed
-`--ignored` or `--include-ignored`.
+It is excluded from the default run. A line ending in `... ignored` means the
+test was listed, not executed. If it is actually running, inspect the launcher
+for `--ignored` or `--include-ignored`, including flags added by a recipe.
 
 **Fix** — use the fast path for iteration and run the slow test
 deliberately:
@@ -302,8 +368,11 @@ cargo test --workspace --lib --tests --all-features -- --skip test_sadf_test
 cargo test -p openquant --test structural_breaks test_sadf_test -- --ignored
 ```
 
-**Status: reproduced** (the `#[ignore]` annotation and its reason string
-are verbatim from the test file).
+See [Rust check scopes](/setup/local-build/#match-the-rust-check-to-the-evidence-you-need)
+before using a fast-run result as verification for a structural-break change.
+
+**Source-checked** — the test annotation and selection flags above match the
+integration test and the current recipes.
 
 ## An optional pandas or scikit-learn import fails
 
@@ -344,6 +413,153 @@ install is not recorded in `uv.lock` and a later exact sync may remove it. Recor
 versions with the result and restart an existing notebook kernel after changing its
 environment. The native OpenQuant examples do not require scikit-learn merely because
 some APIs also accept scikit-learn-style estimators.
+
+## `nbformat` or `nbclient` cannot be imported
+
+A missing `nbformat` or `nbclient` at the start of the notebook runner or
+[interpreter probe](/workflows/notebook-research-workflow/#inspect-the-interpreter-inside-the-kernel)
+is a launcher dependency failure. The runner has not tried to open a kernel
+yet. The OpenQuant wheel does not install the notebook development group.
+
+From the checkout, install the locked development group and verify the
+launcher imports before re-running:
+
+```bash
+uv sync --locked --group dev --no-install-project
+.venv/bin/python -c 'import sys, nbformat, nbclient; print(sys.executable)'
+```
+
+The import check only covers the launcher. It does not prove that the native
+extension has been installed in this environment, that a kernel can start,
+or that notebook outputs match. Use the
+[one-notebook check](/workflows/notebook-research-workflow/#start-with-one-notebook)
+after completing the native setup.
+
+## A notebook fails before its first cell
+
+A successful shell import is not a successful Jupyter run. Use the
+[one-cell kernel probe](/workflows/notebook-research-workflow/#inspect-the-interpreter-inside-the-kernel)
+with the prepared environment before rerunning a long notebook. It uses the same
+executor without rewriting the research notebook.
+
+| First error | What to check next |
+| --- | --- |
+| Kernel not found or an unexpected Python executable | Inspect the environment's `python3` kernelspec and the probe's inside-kernel paths. The executor explicitly selects `python3`; notebook metadata alone does not override it. |
+| Kernel dies before replying to `kernel_info` | Read the earlier exception. A restricted Linux run reproduced this with `Operation not permitted` during ZeroMQ interface discovery. Interface enumeration can fail even when a loopback socket can bind; the final exception alone does not identify the cause. |
+| `Address already in use` on loopback | Treat this as a bind conflict, not a Python cell failure. The error does not identify the process holding the port. Compare the serial and parallel runs below. |
+| `Permission denied` on bind | Check the runner's loopback permissions. This is different from both an occupied port and interface discovery. |
+| A Python cell traceback | Inspect the partially executed output at the path reported by the executor. Fix that cell or its input, not the kernel's startup configuration. |
+
+The executor writes partial output after an ordinary cell execution error.
+A kernel-start exception can occur before that write, so the absence of an output
+file does not establish that the notebook was never attempted. Keep the command,
+stdout/stderr and environment receipt alongside the result.
+
+If the runtime cannot start the real kernel, preserve the failed gate and use a
+runtime that supports it. Do not disable security controls, suppress the error,
+or replace the executor with a plain `exec` loop to report success.
+`notebooks/python/scripts/smoke_all.py` is a useful **separate** API smoke check,
+not validation of notebook rich outputs, kernel isolation or committed figures.
+A one-cell probe in another environment also does not replace the affected full
+notebook run and output comparison.
+
+### Compare serial and parallel kernel starts
+
+Use a disposable checkout of the **same commit**, with the same locked
+dependencies and release extension. Clear unintended notebook input overrides.
+If the log identifies the affected notebook, run its numeric ID first:
+
+```bash
+just notebooks-run --check --jobs 1 --only 01  # replace 01 with the affected ID
+just notebooks-run --check --jobs 1           # full suite including figure comparison
+```
+
+If the full serial check passes, repeat with the original worker count in an
+isolated environment (use `--jobs 0` to match hosted CPU-based concurrency).
+A serial pass with a parallel failure narrows the problem to the conditions of
+the parallel run; it does not identify who held the port or establish CI recovery.
+Keep the first ZeroMQ error, notebook selection, worker count and exact SHA.
+Do not kill the process that owns a port without identifying it.
+
+If the parallel traceback has no notebook name, do not use the last `ok` line
+to identify the failed notebook. The runner prints results as workers finish.
+In the December 11 job, a startup exception escaped before a named result could be
+printed, so the log does not show which unreported notebooks started. Use
+`just notebooks-run --list` to find IDs, then use
+`just notebooks-run --check --jobs 1 --only NN` with an actual ID to check a
+suspect notebook. A single-notebook pass does not exercise full-suite
+parallelism or compare the suite's exported figures.
+
+#### Tell a passing run from a fixed failure
+
+In the hosted [Notebooks workflow](/workflows/notebook-research-workflow/#what-ci-checks),
+read **Execute every notebook** and **Committed outputs are up to date** on
+the same job and commit. Do not use artifact upload as a substitute for either:
+the upload runs even after a failure, and in-place execution can leave committed
+notebooks alongside fresh outputs.
+
+| Same main commit (`8f13dd6`), different scheduled runs (UTC dates) | Execution | Committed-output comparison |
+| --- | --- | --- |
+| [December 11](https://github.com/Open-Quant/openquant/actions/runs/48681756931/job/149634164567) | Several notebooks ran before a loopback bind conflict; the kernel never replied to `kernel_info`. | Skipped. |
+| [December 12 (earlier)](https://github.com/Open-Quant/openquant/actions/runs/48907585334/job/150414392552) | All eligible notebooks executed successfully. | Passed. |
+| [December 12 (later)](https://github.com/Open-Quant/openquant/actions/runs/49039083886/job/150840900425) | All eligible notebooks executed successfully. | Passed. |
+
+The two successful jobs verify the committed outputs at that commit in those
+runs. They do not identify the port owner or prove the failure was fixed. If it
+recurs, compare the first error and the actual worker count on the affected
+runner before attributing it to a code change. `--jobs 0` selects a worker count
+from the current machine's CPUs, so the same flag need not reproduce the same
+parallelism elsewhere.
+
+**Status: source-checked.** The distinctions follow
+`notebooks/python/scripts/execute_notebook_cells.py` and the workflow's probe.
+The exact permission failure is runtime-dependent; the table is not evidence that
+a particular notebook or operating system has failed.
+
+### Keep a failing notebook output
+
+Run from the repository root after environment setup, with all unintended source and
+registry overrides cleared. The direct executor uses the same real Jupyter kernel; the
+paths below keep the output, exported figures and data cache outside the checkout:
+
+```bash
+(
+run_dir=$(mktemp -d) || exit
+status=0
+OPENQUANT_FIGURE_DIR="$run_dir/figures" \
+OPENQUANT_DATA_CACHE="$run_dir/cache" \
+MPLBACKEND=Agg \
+uv run --no-sync --python .venv/bin/python \
+  python notebooks/python/scripts/execute_notebook_cells.py \
+  notebooks/python/01_event_labeling_and_pipeline.ipynb \
+  --out "$run_dir/notebook.ipynb" > "$run_dir/runner.log" 2>&1 || status=$?
+printf 'Exit status: %s\nEvidence: %s\n' "$status" "$run_dir"
+exit "$status"
+)
+```
+
+Read `runner.log` first. An ordinary cell error is also in `notebook.ipynb`; a
+kernel startup error may leave only the log. This diagnostic neither compares
+against committed output nor checks figures. It does not isolate other writes or
+access to custom data. Use a disposable checkout for notebooks whose side effects
+you have not inspected, and record the checkout SHA with the evidence.
+
+## A build runs out of temporary disk space
+
+`No space left on device` is a capacity error, not necessarily a Rust or Python
+defect. Check the filesystem holding the build target and dependency cache, not
+only free space beside the repository. In a disposable environment, a small
+memory-backed temporary directory can fill while another writable volume has room.
+
+Use a writable build/cache directory with sufficient space and record any
+`CARGO_TARGET_DIR` or `UV_CACHE_DIR` override with the build command. Do not
+delete unrelated work, retained test evidence or other agents' caches to make room.
+After moving build output, rerun the failed build and confirm the loaded extension
+using the [source identity receipt](/setup/python-bindings/#record-what-the-interpreter-loaded);
+do not count the interrupted build as a pass.
+
+**Status: source-checked.** Directory selection is a build-environment decision,
+not a change to the package's numerical behavior.
 
 ## Docs-site gates
 

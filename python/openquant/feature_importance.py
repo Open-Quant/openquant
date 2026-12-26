@@ -26,6 +26,7 @@ from typing import Any
 import numpy as np
 
 from . import _core
+from ._estimator import _positive_proba, _prepare
 from .cross_validation import _label_spans, purged_kfold_splits
 
 _fi = _core.feature_importance
@@ -208,41 +209,6 @@ def _fit(estimator: Any, x: np.ndarray, y: np.ndarray, weight: np.ndarray | None
     else:
         model.fit(x, y, sample_weight=weight)
     return model
-
-
-def _positive_proba(model: Any, x: np.ndarray) -> np.ndarray:
-    """The fitted model's probability of class 1 per row of ``x``.
-
-    Shared with :func:`openquant.hyperparameter_tuning.purged_search`.
-    """
-    p = np.asarray(model.predict_proba(x), dtype=np.float64)
-    if p.ndim == 2:
-        classes = list(getattr(model, "classes_", [0, 1]))
-        # Membership compares by value, so a float class 1.0 matches too.
-        if 1 not in classes:
-            # A fold whose training labels are all 0 never predicts class 1.
-            return np.zeros(len(x))
-        p = p[:, classes.index(1)]
-    return p
-
-
-def _prepare(
-    X: Any, y: Any, sample_weight: Any
-) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
-    """``X``, ``y`` and ``sample_weight`` as float arrays of matching shapes.
-
-    Shared with :func:`openquant.hyperparameter_tuning.purged_search`.
-    """
-    x = np.asarray(X, dtype=np.float64)
-    if x.ndim != 2:
-        raise ValueError(f"X must have shape (n_samples, n_features), got {x.shape}")
-    yv = np.asarray(y, dtype=np.float64)
-    if yv.shape != (len(x),):
-        raise ValueError(f"y must have {len(x)} values, got shape {yv.shape}")
-    w = None if sample_weight is None else np.asarray(sample_weight, dtype=np.float64)
-    if w is not None and w.shape != (len(x),):
-        raise ValueError(f"sample_weight must have {len(x)} values, got shape {w.shape}")
-    return x, yv, w
 
 
 def mean_decrease_accuracy(
