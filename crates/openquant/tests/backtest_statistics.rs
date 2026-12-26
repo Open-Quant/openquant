@@ -207,3 +207,18 @@ fn identical_trial_sharpes_have_zero_deflation_benchmark() {
         }
     }
 }
+
+#[test]
+fn test_average_holding_period_tiny_position_reductions() {
+    let ts = dates(4, "2000-01-01", 1);
+    for magnitude in [1.0, -1.0, 1e-200, -1e-200] {
+        for (positions, want) in
+            [(vec![1.0, 0.0], 1.0), (vec![1.0, -1.0, 0.0], 1.0), (vec![1.0, 2.0, 1.0, 0.0], 2.0)]
+        {
+            let series: Vec<_> =
+                ts.iter().copied().zip(positions.iter().map(|p| p * magnitude)).collect();
+            let actual = average_holding_period(&series).expect("position reduced");
+            assert!((actual - want).abs() < 1e-12);
+        }
+    }
+}
