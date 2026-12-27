@@ -206,11 +206,12 @@ pub fn z_score_filter_indices(
             && !mean_prices.is_empty()
             && !std_prices.is_empty()
             && threshold.is_finite()
-            && close[start_mean.min(start_std)..=i].iter().all(|x| x.is_finite())
+            && close[start_mean.min(start_std)..=i].iter().all(|x| x.is_finite() && *x > 0.0)
         {
             // The squared deviations can underflow or overflow even when the
             // z-score comparison is well-defined. Use a common power-of-two
-            // price unit only for the exceptional finite-input window.
+            // price unit only for exceptional, strictly positive finite
+            // prices. Signed or zero-valued inputs retain legacy behavior.
             let largest =
                 close[start_mean.min(start_std)..=i].iter().map(|x| x.abs()).fold(0.0, f64::max);
             let exponent = largest.to_bits() & 0x7ff0_0000_0000_0000;
@@ -224,7 +225,7 @@ pub fn z_score_filter_indices(
             // than use a lossy normalization as evidence of an event.
             let lossless = close[start_mean.min(start_std)..=i].iter().all(|x| {
                 let scaled = x / scale;
-                scaled * scale == *x && (*x == 0.0 || scaled.is_normal())
+                scaled * scale == *x && scaled.is_normal()
             });
             let resolved = scaled_variance >= f64::MIN_POSITIVE
                 || scaled_std.iter().all(|x| *x == scaled_std[0]);

@@ -269,9 +269,20 @@ fn z_score_filter_preserves_existing_mixed_scale_decisions_if_recovery_is_lossy(
 #[test]
 fn z_score_filter_does_not_treat_underflowed_scaled_band_as_zero() {
     // Unlike the earlier erased-price case, these scaled small prices remain
-    // exactly representable as subnormals. But threshold * scaled std rounds
+    // exactly representable as normal floats. But threshold * scaled std rounds
     // down to zero, and must not turn a positive band into an equality.
-    let mut close = [2.0_f64.powi(-450); 10];
+    let mut close = [2.0_f64.powi(-400); 10];
     close[0] = 2.0_f64.powi(600);
     assert!(z_score_filter_indices(&close, 1, 10, f64::from_bits(1)).is_empty());
+}
+
+#[test]
+fn z_score_filter_does_not_change_signed_price_cancellation_behavior() {
+    // Signed prices can cancel so nearly that even losslessly scaled normal
+    // inputs produce a rounded-to-zero scaled mean. Recovery is restricted
+    // to strictly positive price levels; this legacy signed case stays false.
+    let huge = 2.0_f64.powi(600);
+    let tiny = 2.0_f64.powi(-422);
+    let close = [huge, -huge, -tiny, tiny + 2.0_f64.powi(-474), 0.0];
+    assert!(z_score_filter_indices(&close, 5, 5, 0.0).is_empty());
 }
