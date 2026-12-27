@@ -169,3 +169,68 @@ fn cusum_subnormal_ratio_rounding_does_not_inflate_event() {
         Vec::<usize>::new()
     );
 }
+
+#[test]
+fn z_score_filter_is_invariant_to_finite_power_of_two_price_scaling() {
+    // For [a, 2a], mean = 1.5a and sample std = a/sqrt(2).
+    // Hence the last price exceeds the 0.5-sigma band but not the 1-sigma band.
+    for exponent in [0, -600, 600] {
+        let a = 2.0_f64.powi(exponent);
+        let close = [a, 2.0 * a];
+        assert_eq!(
+            z_score_filter_indices(&close, 2, 2, 0.5),
+            [1],
+            "exponent={exponent}, 0.5 sigma"
+        );
+        assert!(
+            z_score_filter_indices(&close, 2, 2, 1.0).is_empty(),
+            "exponent={exponent}, 1 sigma"
+        );
+    }
+}
+
+#[test]
+fn z_score_filter_matches_exact_integer_oracle_away_from_boundary() {
+    // For a positive threshold q/2, compare the squares of x - mean
+    // and q/2 * std after first checking the sign of x - mean.
+    // Integer arithmetic avoids overflow/underflow at the chosen price scales.
+    for packed in 0..256 {
+        let values: Vec<i64> = (0..4).map(|i| 1 + ((packed >> (2 * i)) & 3)).collect();
+        for mean_window in 2..=4 {
+            for std_window in 2..=4 {
+                for q in [1, 2, 4] {
+                    let m = mean_window as i64;
+                    let n = std_window as i64;
+                    let mut expected = Vec::new();
+                    let mut boundary = false;
+                    for i in mean_window.max(std_window) - 1..4 {
+                        let delta =
+                            m * values[i] - values[i + 1 - mean_window..=i].iter().sum::<i64>();
+                        let std_slice = &values[i + 1 - std_window..=i];
+                        let sum = std_slice.iter().sum::<i64>();
+                        let sum_sq = std_slice.iter().map(|x| x * x).sum::<i64>();
+                        let lhs = 4 * delta * delta * n * (n - 1);
+                        let rhs = q * q * m * m * (n * sum_sq - sum * sum);
+                        if delta >= 0 && lhs == rhs && rhs != 0 {
+                            boundary = true;
+                        }
+                        if delta >= 0 && lhs >= rhs {
+                            expected.push(i);
+                        }
+                    }
+                    if !boundary {
+                        for exponent in [0, -600, 600] {
+                            let scale = 2.0_f64.powi(exponent);
+                            let close: Vec<_> = values.iter().map(|&x| x as f64 * scale).collect();
+                            assert_eq!(
+                                z_score_filter_indices(&close, mean_window, std_window, q as f64 / 2.0),
+                                expected,
+                                "values={values:?}, mean={mean_window}, std={std_window}, q={q}, exponent={exponent}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

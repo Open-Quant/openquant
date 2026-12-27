@@ -194,10 +194,36 @@ pub fn z_score_filter_indices(
         let start_mean = i + 1 - mean_window;
         let start_std = i + 1 - std_window;
         // Sample deviation (ddof = 1, pandas' default), 0 for a one-value window.
-        let mean = stats::mean(&close[start_mean..=i]).unwrap_or(f64::NAN);
-        let std_for_threshold = stats::std_dev(&close[start_std..=i], 1).unwrap_or(0.0);
-        let threshold_val = mean + threshold * std_for_threshold;
-        if close[i] >= threshold_val {
+        let mean_prices = &close[start_mean..=i];
+        let std_prices = &close[start_std..=i];
+        let mean = stats::mean(mean_prices).unwrap_or(f64::NAN);
+        let variance = stats::variance(std_prices, 1).unwrap_or(0.0);
+        let threshold_val = mean + threshold * variance.sqrt();
+        let exceptional_variance = !variance.is_finite()
+            || (variance < f64::MIN_POSITIVE
+                && std_prices.first().is_some_and(|first| std_prices.iter().any(|v| v != first)));
+        let fires = if (!mean.is_finite() || exceptional_variance)
+            && !mean_prices.is_empty()
+            && !std_prices.is_empty()
+            && threshold.is_finite()
+            && close[start_mean.min(start_std)..=i].iter().all(|x| x.is_finite())
+        {
+            // The squared deviations can underflow or overflow even when the
+            // z-score comparison is well-defined. Use a common power-of-two
+            // price unit only for the exceptional finite-input window.
+            let largest =
+                close[start_mean.min(start_std)..=i].iter().map(|x| x.abs()).fold(0.0, f64::max);
+            let exponent = largest.to_bits() & 0x7ff0_0000_0000_0000;
+            let scale = f64::from_bits(exponent).max(f64::MIN_POSITIVE);
+            let scaled_mean: Vec<_> = mean_prices.iter().map(|x| x / scale).collect();
+            let scaled_std: Vec<_> = std_prices.iter().map(|x| x / scale).collect();
+            let band = stats::mean(&scaled_mean).unwrap_or(f64::NAN)
+                + threshold * stats::std_dev(&scaled_std, 1).unwrap_or(0.0);
+            close[i] / scale >= band
+        } else {
+            close[i] >= threshold_val
+        };
+        if fires {
             events.push(i);
         }
     }
