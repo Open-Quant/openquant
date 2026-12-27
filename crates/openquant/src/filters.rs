@@ -217,9 +217,26 @@ pub fn z_score_filter_indices(
             let scale = f64::from_bits(exponent).max(f64::MIN_POSITIVE);
             let scaled_mean: Vec<_> = mean_prices.iter().map(|x| x / scale).collect();
             let scaled_std: Vec<_> = std_prices.iter().map(|x| x / scale).collect();
-            let band = stats::mean(&scaled_mean).unwrap_or(f64::NAN)
-                + threshold * stats::std_dev(&scaled_std, 1).unwrap_or(0.0);
-            close[i] / scale >= band
+            let scaled_variance = stats::variance(&scaled_std, 1).unwrap_or(0.0);
+            // Different windows can occupy disjoint magnitude ranges. In that
+            // case common scaling might erase the smaller prices or still
+            // underflow their deviations. Preserve the old comparison rather
+            // than use a lossy normalization as evidence of an event.
+            let lossless = close[start_mean.min(start_std)..=i].iter().all(|x| {
+                let scaled = x / scale;
+                scaled * scale == *x && (*x == 0.0 || scaled.is_normal())
+            });
+            let resolved = scaled_variance >= f64::MIN_POSITIVE
+                || scaled_std.iter().all(|x| *x == scaled_std[0]);
+            let scaled_width = threshold * scaled_variance.sqrt();
+            let band_resolved =
+                threshold == 0.0 || scaled_variance == 0.0 || scaled_width.is_normal();
+            if lossless && resolved && band_resolved {
+                let band = stats::mean(&scaled_mean).unwrap_or(f64::NAN) + scaled_width;
+                close[i] / scale >= band
+            } else {
+                close[i] >= threshold_val
+            }
         } else {
             close[i] >= threshold_val
         };

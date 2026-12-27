@@ -234,3 +234,44 @@ fn z_score_filter_matches_exact_integer_oracle_away_from_boundary() {
         }
     }
 }
+
+#[test]
+fn z_score_filter_does_not_erase_mean_window_in_mixed_scale_recovery() {
+    // The standard-deviation window includes the huge first price, while the
+    // mean window contains only the two tiny prices. The last is below mean,
+    // so a non-negative threshold cannot fire. Scaling all three by the
+    // largest would erase the mean window completely.
+    let tiny = 2.0_f64.powi(-600);
+    let close = [2.0_f64.powi(600), 2.0 * tiny, tiny];
+    assert!(z_score_filter_indices(&close, 2, 3, 0.0).is_empty());
+    assert!(z_score_filter_indices(&close, 2, 3, 1.0).is_empty());
+}
+
+#[test]
+fn z_score_filter_preserves_existing_mixed_scale_decisions_if_recovery_is_lossy() {
+    // A common scale can leave nonconstant scaled deviations whose squares
+    // still underflow. Preserve the old finite negative band.
+    let low = 2.0_f64.powi(-520);
+    let close = [2.0_f64.powi(500), low, 2.0 * low];
+    assert_eq!(z_score_filter_indices(&close, 3, 2, -2.0_f64.powi(1023)), [2]);
+
+    // A tiny positive threshold still requires a price above the mean.
+    let mut close = [2.0_f64.powi(-600); 10];
+    close[0] = 2.0_f64.powi(600);
+    assert!(z_score_filter_indices(&close, 1, 10, f64::from_bits(1)).is_empty());
+
+    // Two large opposite-sign prices cancel in the original mean.
+    let huge = 2.0_f64.powi(600);
+    let signed = [huge, -huge, low, 2.0 * low];
+    assert!(z_score_filter_indices(&signed, 4, 2, 2.0).is_empty());
+}
+
+#[test]
+fn z_score_filter_does_not_treat_underflowed_scaled_band_as_zero() {
+    // Unlike the earlier erased-price case, these scaled small prices remain
+    // exactly representable as subnormals. But threshold * scaled std rounds
+    // down to zero, and must not turn a positive band into an equality.
+    let mut close = [2.0_f64.powi(-450); 10];
+    close[0] = 2.0_f64.powi(600);
+    assert!(z_score_filter_indices(&close, 1, 10, f64::from_bits(1)).is_empty());
+}
