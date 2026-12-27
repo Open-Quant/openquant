@@ -2,7 +2,7 @@
 title: "microstructural_features"
 description: "Spread, price-impact, order-flow and entropy features estimated from bars or from trades."
 status: authored
-last_authored: '2026-11-13'
+last_authored: '2026-12-27'
 audience:
   - quant-dev
   - platform-engineering
@@ -252,6 +252,31 @@ trades-based features and entropies per bar. `tick_num_series` holds the **cumul
 numbers (1-based) at which bars close, such as the tick numbers of volume or dollar bars built
 from the same file — `[100, 250, 400]`, not per-bar counts like `[100, 150, 150]`. It is
 Rust-only.
+
+### Tick signs at bar boundaries
+
+Create a fresh generator for each independent stream. Its per-bar feature buffers
+reset between emitted bars, but previous price and last sign carry across
+that boundary. It is intended for one `get_features_from_csv` call; it does not
+restart its iterator and direction state for a second file. Supply strictly
+increasing positive cumulative closing ticks from the same ordered trade stream.
+
+The fixed-threshold [run and imbalance builders](/modules/data-structures/#trace-direction-across-a-completed-bar)
+reset both price and sign at each bar instead. Consider seven unit-size trades
+with prices `100, 101, 102, 102, 102, 101, 100`. Both builders with a threshold
+of two (tick imbalance for the latter) close after trades 3 and 7:
+
+| Trades (1-based) | Builder's local signs | Generator's stream signs |
+| --- | --- | --- |
+| 1–3 | `0, +1, +1` | `0, +1, +1` |
+| 4–7 | `0, 0, -1, -1` | `+1, +1, -1, -1` |
+
+With `tick_num_series = [3, 7]`, the generator's signed-tick sum (feature index
+2) for the second bar is 0, while its builder-local tick imbalance is −2.
+The same bar boundaries and trades therefore need not produce the same signed
+statistic. The generator does not decide when a bar closes; it consumes the
+supplied boundaries. Audit the builders' stopping rules using their reset
+policy rather than assuming this feature reproduces it.
 
 ## What to watch for
 
