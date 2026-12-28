@@ -393,3 +393,40 @@ fn angular_distances_match_integer_dot_product_reference() {
     }
     assert!(checked > 20_000);
 }
+
+#[test]
+fn correlation_survives_a_nonzero_rounded_subnormal_variance_product() {
+    // Each variance is normal. Their product's exact value is 0.5625*2^-1074,
+    // rounded to 2^-1074. The old denominator therefore gave rho = 0.75.
+    let a = 2_f64.powi(-269);
+    let b = 2_f64.powi(-268);
+    let x = [0.0, -a, -a, -a];
+    let y = [0.0, -b, -b, -b];
+    for distance in [
+        angular_distance(&x, &y).unwrap(),
+        absolute_angular_distance(&x, &y).unwrap(),
+        squared_angular_distance(&x, &y).unwrap(),
+    ] {
+        assert!(distance < 3e-8, "perfect positive dependence: {distance}");
+    }
+}
+
+#[test]
+fn extreme_variation_of_information_preserves_automatic_bin_selection() {
+    // Swapping neighbors 10 and 11 gives rho = 1 - 1/21840, within the
+    // univariate bin rule's tolerance. They straddle a boundary with the
+    // correct six bins, but not with the four bins selected by false rho=0.
+    let x: Vec<f64> = (0..64).map(|i| f64::from(i) * 2_f64.powi(300)).collect();
+    let mut y = x.clone();
+    y.swap(10, 11);
+    let bins = get_optimal_number_of_bins(x.len(), None).unwrap();
+    let expected = variation_of_information_score(&x, &y, Some(bins), false).unwrap();
+    let wrong_bins = get_optimal_number_of_bins(x.len(), Some(0.0)).unwrap();
+    let wrong = variation_of_information_score(&x, &y, Some(wrong_bins), false).unwrap();
+    assert!(expected > 0.01 && wrong < 1e-12);
+    assert_close(
+        variation_of_information_score(&x, &y, None, false).unwrap(),
+        expected,
+        "automatic variation of information",
+    );
+}
