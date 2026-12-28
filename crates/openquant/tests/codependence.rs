@@ -241,9 +241,15 @@ fn nonfinite_correlations_are_not_clamped_into_valid_distances() {
         assert!(absolute_angular_distance(&x, &y).unwrap().is_nan());
         assert!(squared_angular_distance(&x, &y).unwrap().is_nan());
     }
-    // Underflow of the variance product gives an infinite correlation, not a valid bound.
-    let tiny = [1e-100, 2e-100, 3e-100];
-    assert!(angular_distance(&tiny, &tiny).unwrap().is_nan());
+    // Truly nonfinite individual variances and zero variance after squaring
+    // remain unresolved; neither is promoted into a valid distance.
+    let huge = [1e200, 2e200, 3e200];
+    assert!(angular_distance(&huge, &huge).unwrap().is_nan());
+    let tiny = [1e-200, 2e-200, 3e-200];
+    assert!(matches!(
+        angular_distance(&tiny, &tiny),
+        Err(openquant::codependence::CodependenceError::ZeroVariance)
+    ));
 }
 
 /// Distance correlation stays in its documented `[0, 1]` at both ends. A sample whose empirical
@@ -286,4 +292,104 @@ fn information_scores_of_identical_series_stay_within_bounds() {
     }
     assert!(worst_vi >= 0.0, "{worst_vi}");
     assert!(worst_mi <= 1.0, "{worst_mi}");
+}
+
+#[test]
+fn angular_distances_at_extreme_normal_variances() {
+    let tiny = [1e-100, 2e-100, 3e-100];
+    assert!(angular_distance(&tiny, &tiny).unwrap() < 3e-8);
+    // Scaling either series by a positive constant must not change correlation.
+    // The four centered observations have exactly representable squared norms.
+    // Matching, reversed and orthogonal directions have rho = 1, -1 and 0.
+    for scale in [2_f64.powi(-300), 2_f64.powi(-260), 2_f64.powi(260), 2_f64.powi(300)] {
+        let x = [scale, scale, 3.0 * scale, 3.0 * scale];
+        let same = x;
+        let opposite = [3.0 * scale, 3.0 * scale, scale, scale];
+        let orthogonal = [scale, 3.0 * scale, scale, 3.0 * scale];
+        for (y, expected, absolute) in
+            [(same, 0.0, 0.0), (opposite, 1.0, 0.0), (orthogonal, 0.5_f64.sqrt(), 0.5_f64.sqrt())]
+        {
+            assert_close(angular_distance(&x, &y).unwrap(), expected, "angular");
+            assert_close(absolute_angular_distance(&x, &y).unwrap(), absolute, "absolute");
+            assert_close(squared_angular_distance(&x, &y).unwrap(), absolute, "squared");
+        }
+    }
+}
+
+#[test]
+fn extreme_correlation_preserves_automatic_bin_selection() {
+    // Perfect linear dependence should use the univariate rule, rather than
+    // the bivariate rule for rho = 0 produced by the overflowed denominator.
+    let x: Vec<f64> = (0..64).map(|i| f64::from(i) * 2_f64.powi(300)).collect();
+    let bins = get_optimal_number_of_bins(x.len(), None).unwrap();
+    assert_ne!(bins, get_optimal_number_of_bins(x.len(), Some(0.0)).unwrap());
+    assert_close(
+        get_mutual_info(&x, &x, None, false).unwrap(),
+        get_mutual_info(&x, &x, Some(bins), false).unwrap(),
+        "automatic mutual information",
+    );
+    // The bivariate rule is also used by variation of information.
+    assert_close(
+        variation_of_information_score(&x, &x, None, false).unwrap(),
+        0.0,
+        "automatic variation of information",
+    );
+}
+
+#[test]
+fn angular_distances_with_opposite_magnitude_scales() {
+    let a = 2_f64.powi(-300);
+    let b = 2_f64.powi(300);
+    let x = [a, a, 3.0 * a, 3.0 * a];
+    let y = [3.0 * b, 3.0 * b, b, b];
+    assert_close(angular_distance(&x, &y).unwrap(), 1.0, "mixed scales");
+    assert_close(absolute_angular_distance(&x, &y).unwrap(), 0.0, "mixed scales");
+    assert_close(squared_angular_distance(&x, &y).unwrap(), 0.0, "mixed scales");
+}
+
+#[test]
+fn angular_distances_match_integer_dot_product_reference() {
+    // Exhaust a small four-observation panel and derive rho with exact integer
+    // centered dot products: n*sum(x*y)-sum(x)*sum(y). Skip constants and
+    // perfect alignment, where angular sqrt can amplify rounding at the bound.
+    let cases: Vec<[i64; 4]> =
+        (0..81).map(|i| [i % 3 - 1, i / 3 % 3 - 1, i / 9 % 3 - 1, i / 27 % 3 - 1]).collect();
+    let dot = |x: &[i64; 4], y: &[i64; 4]| {
+        4 * x.iter().zip(y).map(|(a, b)| a * b).sum::<i64>()
+            - x.iter().sum::<i64>() * y.iter().sum::<i64>()
+    };
+    let mut checked = 0;
+    for x in &cases {
+        for y in &cases {
+            let xx = dot(x, x);
+            let yy = dot(y, y);
+            let xy = dot(x, y);
+            if xx == 0 || yy == 0 || xy * xy == xx * yy {
+                continue;
+            }
+            let rho = xy as f64 / ((xx * yy) as f64).sqrt();
+            let expected = [
+                (0.5 * (1.0 - rho)).sqrt(),
+                (0.5 * (1.0 - rho.abs())).sqrt(),
+                (0.5 * (1.0 - rho * rho)).sqrt(),
+            ];
+            for (sx, sy) in [(-300, -299), (300, 301), (-300, 300), (0, 0)] {
+                let a = x.map(|v| v as f64 * 2_f64.powi(sx));
+                let b = y.map(|v| v as f64 * 2_f64.powi(sy));
+                assert_close(angular_distance(&a, &b).unwrap(), expected[0], "integer angular");
+                assert_close(
+                    absolute_angular_distance(&a, &b).unwrap(),
+                    expected[1],
+                    "integer absolute",
+                );
+                assert_close(
+                    squared_angular_distance(&a, &b).unwrap(),
+                    expected[2],
+                    "integer squared",
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 20_000);
 }
