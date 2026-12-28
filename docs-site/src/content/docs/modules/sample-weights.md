@@ -147,10 +147,11 @@ returns an empty result with a valid decay.
 <figcaption>Twenty labels that never overlap, so the axis is simply label order. With overlap the curves keep their shape but the labels bunch along them.</figcaption>
 </figure>
 
-The oldest label's weight *approaches* $c$ rather than equalling it, because the line is
-anchored at $x=0$ and the oldest label already sits at $x_1=\bar u_1>0$. In the example above
-`decay=0.5` gives A a weight of 0.600, not 0.500. With thousands of labels the difference
-vanishes.
+For $0\le c\le 1$ and $X>0$, the oldest label's weight is $c+(1-c)\bar u_1/X$.
+It equals $c$ when the oldest label covers no bar (or there is no decay), and otherwise
+approaches $c$ as its share of total uniqueness $\bar u_1/X$ shrinks. In the example above
+`decay=0.5` gives A a weight of 0.600, not 0.500. A larger label count alone does not ensure
+that the difference vanishes. For negative $c$, use the clipped formula above.
 
 The time-decay weights are **not** rescaled, and they do not include return attribution. To
 use both, multiply them as the example does, and rescale the product if your learner is
