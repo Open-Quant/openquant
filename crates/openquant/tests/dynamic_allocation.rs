@@ -410,3 +410,49 @@ fn invalid_inputs_are_rejected() {
         Err(DynamicAllocationError::DimensionMismatch { expected: 2, got: 1, .. })
     ));
 }
+
+#[test]
+fn search_preserves_prior_net_return_when_next_gross_and_cost_cancel() {
+    let edge = 2.0_f64.powi(-60);
+    let gross = 0.0625;
+    let horizons = vec![
+        HorizonForecast { mean: vec![edge], covariance: diag(&[1.0]), cost: vec![0.25] },
+        HorizonForecast {
+            mean: vec![-gross],
+            covariance: diag(&[1.0]),
+            cost: vec![gross / 2.0_f64.sqrt()],
+        },
+    ];
+    let config = DynamicAllocationConfig {
+        initial_weights: Some(vec![1.0]),
+        ..DynamicAllocationConfig::new(1)
+    };
+    let result = dynamic_optimal_portfolio(&horizons, &config).unwrap();
+    assert_eq!(result.weights, vec![vec![1.0], vec![-1.0]]);
+    assert_eq!(result.transaction_costs, vec![0.0, gross]);
+    let expected = edge / 2.0_f64.sqrt();
+    assert_eq!(trajectory_sharpe_ratio(&result.weights, &horizons, &[1.0]).unwrap(), expected);
+    assert_eq!(result.sharpe_ratio, expected);
+}
+
+#[test]
+fn search_does_not_break_a_false_tie_in_favor_of_suboptimal_trajectory() {
+    let edge = 2.0_f64.powi(-60);
+    let gross = 0.0625;
+    let cost = gross / 2.0_f64.sqrt();
+    let horizons = vec![
+        HorizonForecast { mean: vec![edge], covariance: diag(&[1.0]), cost: vec![cost] },
+        HorizonForecast { mean: vec![-gross], covariance: diag(&[1.0]), cost: vec![cost] },
+    ];
+    let config = DynamicAllocationConfig {
+        initial_weights: Some(vec![1.0]),
+        ..DynamicAllocationConfig::new(1)
+    };
+    let result = dynamic_optimal_portfolio(&horizons, &config).unwrap();
+    // Enumerate all four paths with the separate evaluator as well as the hand oracle.
+    let (expected_path, expected_score) = book_dyn_opt_port(&horizons, 1, &[1.0]);
+    assert_eq!(expected_path, vec![vec![1.0], vec![-1.0]]);
+    assert_eq!(expected_score, edge / 2.0_f64.sqrt());
+    assert_eq!(result.weights, expected_path);
+    assert_eq!(result.sharpe_ratio, expected_score);
+}

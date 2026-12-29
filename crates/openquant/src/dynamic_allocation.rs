@@ -444,7 +444,8 @@ impl Search<'_> {
             self.path[horizon] = i;
             self.descend(
                 horizon + 1,
-                mean + self.returns[horizon][i] - tau,
+                // Match trajectory_sharpe_ratio: net each horizon before accumulating.
+                mean + (self.returns[horizon][i] - tau),
                 variance + self.variances[horizon][i],
             )?;
         }
