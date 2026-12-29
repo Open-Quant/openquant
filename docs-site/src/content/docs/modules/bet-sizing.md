@@ -2,7 +2,7 @@
 title: "bet_sizing"
 description: "From a model's confidence, or a price forecast, to a position size: probability-based sizing, averaging of live bets, discretisation, dynamic limit prices and concurrency-based sizing."
 status: authored
-last_authored: '2026-11-13'
+last_authored: '2026-12-29'
 audience:
   - quant-dev
   - platform-engineering
@@ -231,6 +231,27 @@ mixture on future concurrency. These functions return rows only at event starts,
 order, including duplicate starts; unlike active-signal averaging, they do not add end-time
 rows or closing orders.
 
+### Keep active positions across a split
+
+Freezing the reserve mixture prevents refitting on evaluation data, but does not preserve
+the live book by itself. Counts are rebuilt from the events supplied to each call, including
+any already-open events. Suppose a long starts at 09:00 and ends at 12:00, and a short starts
+at 10:00 and ends at 11:00. With the same fitted parameters, scoring the short alone at
+10:00 gives `(active_long, active_short, c_t) = (0, 1, -1)`; supplying both events gives
+`(1, 1, 0)`. For a fit with $0 < F(0) < 1$, the second reserve size is zero, while the first
+can be negative.
+
+At an evaluation boundary either start flat explicitly, or include events already active
+at that boundary and retain only the evaluation rows from the returned counts. Preserve
+event IDs and input order when filtering duplicate starts. Use end times only as they
+become known in a live simulation; an eventual label end may not have been known when
+the position was opened. This does not mean using future prices to choose the current size.
+Keep the fitted parameters fixed for reserve sizing; for budget sizing, the public
+function recomputes maxima across its entire input, so prepending history does **not**
+freeze the denominators or make a whole evaluation-period call causal. Compute the budget
+ratios yourself from a specified training-only maximum or an explicitly causal updating
+rule if that is your policy; values outside the training range need a separate exposure rule.
+
 ## From Rust
 
 ```rust
@@ -284,8 +305,21 @@ assert!(matches!(get_w(2.0, 0.9, "logistic"), Err(BetSizingError::InvalidFunctio
   standalone `get_signal` silently truncates when a supplied `pred` has a different length.
   Concurrency sizing counts any positive side as long and every other side as short, so
   zero is not an instruction to stand aside; remove inactive events first.
+- **Reserve mixtures need domain and tail checks.** Supply positive deviations and a
+  mixing probability in $[0,1]$. The CDF floors deviations at `1e-8` and validates
+  finite parameters, but does not enforce that mixing-probability range. If a fitted CDF
+  rounds to $F(0)=1$, the reserve formula divides by zero for nonnegative concurrency;
+  if it rounds to $F(0)=0$, the negative branch divides by zero. Even at $c_t=0$ the
+  former can yield `NaN`. Inspect $F(0)$ using `cdf_mixture` and check finite output
+  before taking a position; a finite fitted parameter vector is not enough.
 - **`bet_size_dynamic` broadcasts.** Each of its four inputs must have length 1 or the common
-  length; anything else is `BetSizingError::ShapeMismatch`.
+  length; anything else is `BetSizingError::ShapeMismatch`. A sigmoid limit price
+  can be nonfinite even for a nonzero order if the traversed position reaches
+  $k/Q=\pm 1$. For example, with forecast 100, width 1 and maximum position 10,
+  the last step from 9 to 10 has inverse price $100-1\sqrt{1/(1-1^2)}=-\infty$.
+  At equal truncated positions the limit is `NaN`, meaning no order. Check the
+  target, positive maximum position and finite limit before passing an order
+  downstream; do not interpret an infinite or undefined limit as executable.
 - **Timestamps from Python are strings**, `"%Y-%m-%d %H:%M:%S"` with an optional fractional
   second. Output times keep the fraction, written as `str(datetime)` writes it.
 
