@@ -143,8 +143,9 @@ sample is more redundant than it looks: the in-bag observations resemble each ot
 out-of-bag ones resemble the in-bag ones, so bagged trees are more correlated and out-of-bag
 accuracy is inflated (§4.5).
 
-The sequential bootstrap (§4.5.1–2) draws one label at a time and, before each draw, lowers
-the probability of every label that overlaps what has already been drawn. With $\varphi$ the
+The sequential bootstrap (§4.5.1–2) draws one label at a time and, before each draw, reduces
+the unnormalized next-draw score of labels that overlap prior draws. The normalized
+probabilities depend on all label scores. With $\varphi$ the
 draws so far, the probability of drawing $j$ next is proportional to the average uniqueness
 $j$ *would* have if it were added:
 
