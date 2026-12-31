@@ -1,5 +1,6 @@
 """Registry identity/count integrity, independent of compiled statistics calls."""
 
+import hashlib
 import json
 
 import pytest
@@ -99,3 +100,57 @@ def test_registry_accepts_empty_and_integer_moments(tmp_path):
     registry.trials[0].config["nested"][0]["key"] = 2
     assert registry.trials[0].config == {"nested": [{"key": 1}]}
     assert registry.trials[0].sharpe == 0
+
+
+def test_registry_nonstring_keys_survive_json_roundtrip(tmp_path):
+    config = {"nested": {2: "a", 10: "b"}}
+    registry = ev.TrialRegistry(tmp_path / "trials.json")
+    trial = registry.record(config, [0.0, 1.0, 2.0])
+    reloaded = ev.TrialRegistry(registry.path)
+    persisted = reloaded.trials[0].config
+    assert persisted == {"nested": {"2": "a", "10": "b"}}
+    assert ev.config_hash(persisted) == trial.config_hash
+    reloaded.record(persisted, [0.0, 2.0, 4.0])
+    assert reloaded.n_trials == 1
+
+
+def test_registry_preserves_legacy_noncanonical_hash_without_duplicating(tmp_path):
+    config = {2: "a", 10: "b"}
+    registry = ev.TrialRegistry(tmp_path / "trials.json")
+    registry.record({"seed": 1}, [0.0, 1.0, 2.0])
+    payload = json.loads(registry.path.read_text())
+    entry = payload["trials"][0]
+    old_json = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    entry["config_hash"] = hashlib.sha256(old_json.encode("utf-8")).hexdigest()
+    entry["config"] = json.loads(old_json)
+    registry.path.write_text(json.dumps(payload))
+    registry.reload()
+    snapshot = registry.trials
+    before = registry.path.read_bytes()
+    with pytest.raises(ValueError, match="legacy|noncanonical"):
+        registry.record(entry["config"], [0.0, 2.0, 4.0])
+    assert registry.path.read_bytes() == before
+    assert registry.trials == snapshot
+
+
+@pytest.mark.parametrize(
+    "config",
+    [{"b": 2, "a": {"y": [1, 1.0, None, -0.0], "x": "é"}}, [1, {"x": "y"}], None],
+)
+def test_config_hash_preserves_existing_json_domain(config):
+    expected = hashlib.sha256(
+        json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    assert ev.config_hash(config) == expected
+
+
+def test_config_hash_rejects_ambiguous_mixed_keys():
+    with pytest.raises(TypeError, match="JSON-serialisable"):
+        ev.config_hash({1: "number", "1": "string"})
+
+
+def test_config_hash_rejects_duplicate_json_names_after_unicode_decoding():
+    # These Python strings are distinct but encode to the same JSON name.
+    config = {"\U0001f600": 1, "\ud83d\ude00": 2}
+    with pytest.raises(TypeError, match="duplicate"):
+        ev.config_hash(config)
