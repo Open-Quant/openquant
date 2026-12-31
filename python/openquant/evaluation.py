@@ -699,15 +699,35 @@ def strategy_risk_sensitivity(
 # --- trial registry ----------------------------------------------------------------------
 
 
+def _unique_config_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object name in config")
+        result[key] = value
+    return result
+
+
 def config_hash(config: Any) -> str:
     """SHA-256 of the configuration's canonical JSON (sorted keys, no whitespace).
 
-    Two configurations hash equal exactly when they serialise to the same JSON, so key
-    order does not matter but `1` and `1.0` differ. Raises `TypeError` for a configuration
-    JSON cannot represent.
+    Key order does not matter but numeric values `1` and `1.0` differ. JSON object
+    keys are strings: accepted non-string keys are normalised by the JSON round trip
+    before sorting. Raises `TypeError` for configurations the original sorted JSON
+    encoder rejects (including mixed string/integer keys in one object), or
+    duplicate decoded JSON object names.
     """
     try:
-        canonical = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        encoded = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        # Python sorts integer keys numerically before converting them to JSON
+        # strings. Sorting again *after* that conversion preserves identity on
+        # reload; the first pass also retains the existing mixed-key rejection.
+        canonical = json.dumps(
+            json.loads(encoded, object_pairs_hook=_unique_config_object),
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
     except (TypeError, ValueError) as exc:
         raise TypeError(f"config must be JSON-serialisable: {exc}") from exc
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -725,7 +745,10 @@ class TrialRegistry:
     Input configurations and returned trials are detached snapshots: mutating them
     cannot change the registry's stored configuration/hash association. Loading rejects
     duplicate hashes, nonfinite/non-numeric moments, and observation counts below 3.
-    This is structural validation, not authentication of the recorded research.
+    A legacy noncanonical hash is read unchanged; recording the same persisted
+    configuration with a different hash raises rather than inflating the count or
+    silently migrating recorded identity. This is structural validation, not
+    authentication of the recorded research.
     """
 
     def __init__(self, path: str | os.PathLike[str]) -> None:
@@ -781,7 +804,17 @@ class TrialRegistry:
             kurtosis=m.kurtosis,
             config=deepcopy(config),
         )
-        trials = [t for t in self._load() if t.config_hash != trial.config_hash]
+        loaded = self._load()
+        for prior in loaded:
+            # A missing optional config cannot establish a match. Never infer
+            # a replacement hash from the moments or rewrite legacy history.
+            if (
+                prior.config is not None
+                and prior.config_hash != trial.config_hash
+                and config_hash(prior.config) == trial.config_hash
+            ):
+                raise ValueError("legacy or noncanonical config_hash; review registry identity")
+        trials = [t for t in loaded if t.config_hash != trial.config_hash]
         trials.append(trial)
         self._write(trials)
         self._trials = trials
