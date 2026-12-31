@@ -60,8 +60,8 @@ tree learner, so `mean_decrease_impurity(per_tree_importances, names)` is the *a
 step* of Snippet 8.2: pass one row of importances per tree, from whatever forest you
 trained, and it returns the mean and its standard error per feature. Both are divided by
 the sum of the feature means when that sum is positive. For ordinary non-negative
-importances with a finite positive sum, the means sum to 1. Following the snippet, **a zero is treated as missing, not as
-zero** — see the pitfall below. If every tree contributes only zeros, every returned mean
+importances with a finite positive sum, the means sum to 1. Following the snippet,
+**a zero is treated as missing, not as zero** — see the pitfall below. If every tree contributes only zeros, every returned mean
 and standard error is zero, not a normalized distribution. Nonfinite entries are also
 excluded from the per-feature aggregation; validate that the supplied importances are finite
 and non-negative before interpreting the result.
@@ -163,7 +163,7 @@ noise   MDA -0.006 ± 0.002   SFI -0.696 ± 0.001
 The `±` is `ImportanceStats::std`, which despite the name is the standard error of the mean
 across folds (across trees for MDI). MDA uses sample deviation (ddof 1), SFI population
 deviation (ddof 0), each divided by the square root of the fold count. MDI computes sample
-deviation over nonzero entries but divides by the square root of the **total** tree count.
+deviation over finite nonzero entries but divides by the square root of the **total** tree count.
 These are descriptive summaries; overlapping training sets mean folds are not independent
 replicates, so the displayed standard errors are not automatically confidence intervals.
 
@@ -246,7 +246,8 @@ test-fold score, as AFML's `cvScore` does. Fold summaries then average fold valu
 not by fold size or total fold weight. For example, two accuracy folds scoring 1 and 0
 with total test weights 100 and 1 give SFI mean 0.5, not pooled accuracy 100/101.
 The weighted scorer returns 0 when all test weights in a fold are zero (including
-negative log loss, where 0 is also the best attainable value). Check positive test-weight
+negative log loss, where 0 is the theoretical upper bound; perfect predictions with ordinary
+positive weights score slightly below zero after probability clipping). Check positive test-weight
 mass per fold and class support before comparing importances; a finite score alone does
 not establish meaningful evidence. `mda_from_probabilities` no longer takes a useful
 `seed`: the shuffled predictions are already yours, so passing one only emits a
