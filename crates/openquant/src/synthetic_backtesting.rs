@@ -629,6 +629,15 @@ fn median_sorted(sorted: &[f64]) -> f64 {
     if n % 2 == 1 {
         sorted[n / 2]
     } else {
-        0.5 * (sorted[n / 2 - 1] + sorted[n / 2])
+        let lo = sorted[n / 2 - 1];
+        let hi = sorted[n / 2];
+        let sum = lo + hi;
+        if sum.is_infinite() && lo.is_finite() && hi.is_finite() {
+            // Same-sign finite values can overflow before division; halving them first is exact
+            // in this range. Keep the existing arithmetic for other inputs (including subnormals).
+            lo * 0.5 + hi * 0.5
+        } else {
+            sum * 0.5
+        }
     }
 }

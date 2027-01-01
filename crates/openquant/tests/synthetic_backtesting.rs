@@ -181,3 +181,45 @@ fn test_evaluate_rule_constant_exit_mean_tracks_constant_pnl() {
         assert_eq!(result.avg_holding_steps, 1.0);
     }
 }
+
+#[test]
+fn test_stability_median_of_extreme_constant_sharpes() {
+    // Both observed Sharpes and their median are finite, even though adding them overflows.
+    for sharpe in [f64::MAX, -f64::MAX, 1e308, -1e308, f64::from_bits(1)] {
+        let point = RuleSurfacePoint {
+            rule: TradingRule { profit_taking: 1.0, stop_loss: 1.0 },
+            sharpe,
+            mean_return: 0.0,
+            std_return: 1.0,
+            win_rate: 0.5,
+            avg_holding_steps: 1.0,
+        };
+        let diag =
+            detect_no_stable_optimum(&[point.clone(), point], 0.5, StabilityCriteria::default())
+                .unwrap();
+        assert_eq!(diag.median_sharpe.to_bits(), sharpe.to_bits());
+        assert_eq!(diag.peak_margin, 0.0);
+        assert_eq!(diag.surface_std, 0.0);
+        assert_eq!(diag.no_stable_optimum, sharpe < 0.30);
+    }
+}
+
+#[test]
+fn test_stability_median_of_unequal_extreme_finite_sharpes() {
+    let scale = 2.0_f64.powi(1023);
+    for sign in [1.0, -1.0] {
+        let surface: Vec<_> = [scale, scale * 1.5]
+            .iter()
+            .map(|value| RuleSurfacePoint {
+                rule: TradingRule { profit_taking: 1.0, stop_loss: 1.0 },
+                sharpe: sign * *value,
+                mean_return: 0.0,
+                std_return: 1.0,
+                win_rate: 0.5,
+                avg_holding_steps: 1.0,
+            })
+            .collect();
+        let diag = detect_no_stable_optimum(&surface, 0.5, StabilityCriteria::default()).unwrap();
+        assert_eq!(diag.median_sharpe, sign * scale * 1.25);
+    }
+}
