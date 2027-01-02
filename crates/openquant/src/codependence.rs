@@ -99,7 +99,17 @@ fn corrcoef(x: &[f64], y: &[f64]) -> CodependenceResult<f64> {
         return Err(CodependenceError::ZeroVariance);
     }
 
-    let corr = cov / (var_x * var_y).sqrt();
+    let variance_product = var_x * var_y;
+    // The product may overflow or lose precision to underflow even when each
+    // variance is normal and their geometric mean is representable. Taking
+    // the square roots first avoids the intermediate range loss. Keep the
+    // original path for normal products and unresolved individual variances.
+    let denom = if var_x.is_normal() && var_y.is_normal() && !variance_product.is_normal() {
+        var_x.sqrt() * var_y.sqrt()
+    } else {
+        variance_product.sqrt()
+    };
+    let corr = cov / denom;
     // Roundoff can place a finite Pearson correlation just beyond its mathematical
     // bounds, making angular-distance square roots NaN. Do not mask nonfinite results.
     Ok(if corr.is_finite() { corr.clamp(-1.0, 1.0) } else { corr })
