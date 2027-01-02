@@ -2,7 +2,7 @@
 title: "sampling"
 description: "Label concurrency, average uniqueness and the sequential bootstrap, for training sets whose labels overlap in time."
 status: authored
-last_authored: '2026-11-09'
+last_authored: '2026-12-30'
 audience:
   - quant-dev
   - platform-engineering
@@ -100,15 +100,24 @@ the book's $\{5/14,\,3/14,\,6/14\}$.
 
 `get_ind_matrix(label_endtime, bar_index)` returns the matrix itself, one row per bar and one
 column per label. `bar_index` contains the bar positions to report, not merely the number of
-rows: its values may be sparse or reordered, and the matrix follows their supplied order.
+rows: its values may be sparse, reordered or repeated, and the matrix follows their supplied
+order. A repeated position counts as another matrix row, so duplicates can silently change the
+relative weight of those bars in uniqueness and bootstrap calculations. For instance, spans
+`[(0, 1), (1, 1)]` have per-label average uniqueness `(0.75, 0.5)` on rows `[0, 1]`,
+but `(2/3, 0.5)` on rows `[0, 1, 1]`. If your rows are meant to represent distinct bars,
+check their uniqueness before constructing the matrix.
 `get_ind_mat_label_uniqueness` returns $u_{t,i}$ **transposed**, with one row per label and
 one column per input matrix row (`result[label][bar_row]`);
 `get_ind_mat_average_uniqueness` the mean of $\bar u_i$ over labels that cover at least
 one reported bar as a single number, and
 `num_concurrent_events(n_bars, spans, _)` just $c_t$. The scalar mean excludes all-zero
 label columns and returns 0 when none are covered. In contrast,
-`get_av_uniqueness_from_triple_barrier` returns one value per input label, including 0 for
-a label covering no bar. Check coverage separately when selecting sparse rows.
+`get_av_uniqueness_from_triple_barrier` uses every bar in `0..price_bars_len` and returns
+one value per input label, including 0 for a label covering no bar, **when at least one bar
+exists**. With `price_bars_len=0`, it returns `[]` even if there are valid input spans;
+invalid reversed spans still raise an error. An empty `bar_index` also builds `[]`, which
+contains no column-count information. Check coverage separately when selecting sparse rows
+or handling an empty input; do not zip an empty result against nonempty label identifiers.
 
 ```python
 from openquant import sampling
@@ -134,8 +143,9 @@ sample is more redundant than it looks: the in-bag observations resemble each ot
 out-of-bag ones resemble the in-bag ones, so bagged trees are more correlated and out-of-bag
 accuracy is inflated (§4.5).
 
-The sequential bootstrap (§4.5.1–2) draws one label at a time and, before each draw, lowers
-the probability of every label that overlaps what has already been drawn. With $\varphi$ the
+The sequential bootstrap (§4.5.1–2) draws one label at a time and, before each draw, reduces
+the unnormalized next-draw score of labels that overlap prior draws. The normalized
+probabilities depend on all label scores. With $\varphi$ the
 draws so far, the probability of drawing $j$ next is proportional to the average uniqueness
 $j$ *would* have if it were added:
 
@@ -150,8 +160,18 @@ $$
 given the per-bar concurrency of the draws so far; `seq_bootstrap(ind_mat, sample_length,
 warmup_samples)` runs the whole loop and returns the drawn label indices. In the example
 above, having drawn label 1, the label that does not touch it becomes twice as likely as
-drawing label 1 again — but no probability goes to zero. Repeats remain possible, only less
-likely.
+drawing label 1 again. For covered labels the probabilities stay positive; drawing a
+label again is still possible. A repeat is downweighted by its previous coverage relative
+to nonoverlapping labels, not forbidden or necessarily less likely than under uniform
+sampling for every label and every draw.
+
+**Uncovered labels are a separate case.** An all-zero column gets a next-draw score of zero.
+For example, with `ind_mat=[[1, 0]]` and previous concurrency `[0.0]`, the scores are
+`[1.0, 0.0]`. If every column is uncovered, `bootstrap_loop_run([[0, 0]], [0.0])`
+returns `[0.0, 0.0]`: do not divide by that sum. The full `seq_bootstrap` falls back to
+uniform draws over the existing columns in this case. Forced warm-up indices can also draw
+uncovered columns. Thus a successful bootstrap, even of the requested length, does not prove
+that the selected labels have usable bar coverage. Validate coverage before fitting.
 
 How much does it buy? The measure is the average uniqueness *of the drawn sample*, computed
 on the indicator matrix restricted to the drawn columns, repeats included.
@@ -295,11 +315,16 @@ shape checks do not validate all numerical contents.
 - **`seq_bootstrap` is reproducible only with a seed.** Without `random_state` it draws from
   the thread-local generator, so repeated calls differ; from Rust, `seq_bootstrap_with_rng`
   takes any generator. `warmup_samples` forces the first draws and is consumed from the
-  *end* of the list; every later draw is uniqueness-weighted.
+  *end* of the list; every later draw is uniqueness-weighted if the score sum is positive,
+  otherwise uniform. All supplied warm-up indices are validated for positive sample lengths,
+  even when more are supplied than the requested number of draws.
 - **The matrix is dense.** `get_ind_matrix` allocates bars × labels bytes. `seq_bootstrap`
-  reads all of it once; after that each draw costs on the order of the nonzero cells (the
-  labels' total span length) plus the label count, so a full-length sample costs on the
-  order of labels × (total span + labels) operations. Ten thousand labels over a hundred
+  builds a sparse column representation with two passes over the dense input. After that
+  each draw costs on the order of the nonzero cells (covered label-bar memberships)
+  plus the label count; a full-length sample costs on the order of bars × labels for
+  preprocessing plus labels × (memberships + labels) operations. The sparse representation
+  uses additional memory proportional to memberships and labels; it does not replace the
+  original dense matrix. Ten thousand labels over a hundred
   thousand bars is still a gigabyte matrix. Bootstrap within blocks, or draw
   `sample_length` well below the label count.
 - **Spans are inclusive bar positions.** Convert event and barrier-touch timestamps to
