@@ -169,3 +169,120 @@ fn cusum_subnormal_ratio_rounding_does_not_inflate_event() {
         Vec::<usize>::new()
     );
 }
+
+#[test]
+fn z_score_filter_is_invariant_to_finite_power_of_two_price_scaling() {
+    // For [a, 2a], mean = 1.5a and sample std = a/sqrt(2).
+    // Hence the last price exceeds the 0.5-sigma band but not the 1-sigma band.
+    for exponent in [0, -600, 600] {
+        let a = 2.0_f64.powi(exponent);
+        let close = [a, 2.0 * a];
+        assert_eq!(
+            z_score_filter_indices(&close, 2, 2, 0.5),
+            [1],
+            "exponent={exponent}, 0.5 sigma"
+        );
+        assert!(
+            z_score_filter_indices(&close, 2, 2, 1.0).is_empty(),
+            "exponent={exponent}, 1 sigma"
+        );
+    }
+}
+
+#[test]
+fn z_score_filter_matches_exact_integer_oracle_away_from_boundary() {
+    // For a positive threshold q/2, compare the squares of x - mean
+    // and q/2 * std after first checking the sign of x - mean.
+    // Integer arithmetic avoids overflow/underflow at the chosen price scales.
+    for packed in 0..256 {
+        let values: Vec<i64> = (0..4).map(|i| 1 + ((packed >> (2 * i)) & 3)).collect();
+        for mean_window in 2..=4 {
+            for std_window in 2..=4 {
+                for q in [1, 2, 4] {
+                    let m = mean_window as i64;
+                    let n = std_window as i64;
+                    let mut expected = Vec::new();
+                    let mut boundary = false;
+                    for i in mean_window.max(std_window) - 1..4 {
+                        let delta =
+                            m * values[i] - values[i + 1 - mean_window..=i].iter().sum::<i64>();
+                        let std_slice = &values[i + 1 - std_window..=i];
+                        let sum = std_slice.iter().sum::<i64>();
+                        let sum_sq = std_slice.iter().map(|x| x * x).sum::<i64>();
+                        let lhs = 4 * delta * delta * n * (n - 1);
+                        let rhs = q * q * m * m * (n * sum_sq - sum * sum);
+                        if delta >= 0 && lhs == rhs && rhs != 0 {
+                            boundary = true;
+                        }
+                        if delta >= 0 && lhs >= rhs {
+                            expected.push(i);
+                        }
+                    }
+                    if !boundary {
+                        for exponent in [0, -600, 600] {
+                            let scale = 2.0_f64.powi(exponent);
+                            let close: Vec<_> = values.iter().map(|&x| x as f64 * scale).collect();
+                            assert_eq!(
+                                z_score_filter_indices(&close, mean_window, std_window, q as f64 / 2.0),
+                                expected,
+                                "values={values:?}, mean={mean_window}, std={std_window}, q={q}, exponent={exponent}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn z_score_filter_does_not_erase_mean_window_in_mixed_scale_recovery() {
+    // The standard-deviation window includes the huge first price, while the
+    // mean window contains only the two tiny prices. The last is below mean,
+    // so a non-negative threshold cannot fire. Scaling all three by the
+    // largest would erase the mean window completely.
+    let tiny = 2.0_f64.powi(-600);
+    let close = [2.0_f64.powi(600), 2.0 * tiny, tiny];
+    assert!(z_score_filter_indices(&close, 2, 3, 0.0).is_empty());
+    assert!(z_score_filter_indices(&close, 2, 3, 1.0).is_empty());
+}
+
+#[test]
+fn z_score_filter_preserves_existing_mixed_scale_decisions_if_recovery_is_lossy() {
+    // A common scale can leave nonconstant scaled deviations whose squares
+    // still underflow. Preserve the old finite negative band.
+    let low = 2.0_f64.powi(-520);
+    let close = [2.0_f64.powi(500), low, 2.0 * low];
+    assert_eq!(z_score_filter_indices(&close, 3, 2, -2.0_f64.powi(1023)), [2]);
+
+    // A tiny positive threshold still requires a price above the mean.
+    let mut close = [2.0_f64.powi(-600); 10];
+    close[0] = 2.0_f64.powi(600);
+    assert!(z_score_filter_indices(&close, 1, 10, f64::from_bits(1)).is_empty());
+
+    // Two large opposite-sign prices cancel in the original mean.
+    let huge = 2.0_f64.powi(600);
+    let signed = [huge, -huge, low, 2.0 * low];
+    assert!(z_score_filter_indices(&signed, 4, 2, 2.0).is_empty());
+}
+
+#[test]
+fn z_score_filter_does_not_treat_underflowed_scaled_band_as_zero() {
+    // Unlike the earlier erased-price case, these scaled small prices remain
+    // exactly representable as normal floats. But threshold * scaled std rounds
+    // down to zero, and must not turn a positive band into an equality.
+    let mut close = [2.0_f64.powi(-400); 10];
+    close[0] = 2.0_f64.powi(600);
+    assert!(z_score_filter_indices(&close, 1, 10, f64::from_bits(1)).is_empty());
+}
+
+#[test]
+fn z_score_filter_does_not_change_signed_price_cancellation_behavior() {
+    // Signed prices can cancel so nearly that even losslessly scaled normal
+    // inputs produce a rounded-to-zero scaled mean. Recovery is restricted
+    // to strictly positive price levels; this legacy signed case stays false.
+    let huge = 2.0_f64.powi(600);
+    let tiny = 2.0_f64.powi(-422);
+    let close = [huge, -huge, -tiny, tiny + 2.0_f64.powi(-474), 0.0];
+    assert!(z_score_filter_indices(&close, 5, 5, 0.0).is_empty());
+}
