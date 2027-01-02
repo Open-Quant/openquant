@@ -284,9 +284,10 @@ steadier from one window to the next. Pass
   at height 1. The merge list `clusters` uses original asset indices, whereas
   `seriated_distances` stores the pairwise correlation distances $d$ in leaf order,
   even when clustering on $\tilde d$. To reconstruct merge heights, map the distance
-  matrix back to original asset order, transform it to $\tilde d$ for the default
-  distance (leave it as $d$ for `Correlation`), then replay the merges using the minimum
-  selected distance between members of the merging clusters. `plot_clusters` requires
+  matrix back to original asset order. For the default distance, set its diagonal to zero
+  before computing $\tilde d$ (rounding can leave a nonzero diagonal); for `Correlation`,
+  use $d$ directly. Then replay the merges using the minimum selected distance between
+  members of the merging clusters. `plot_clusters` requires
   at least two assets and a label for every original asset index.
 - **Single linkage chains.** One asset moderately close to two groups can glue them together
   early, and the rest of the tree inherits it. Look at `seriated_correlations` before
