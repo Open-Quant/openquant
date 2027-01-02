@@ -69,7 +69,10 @@ $$
 $$
 
 so the riskier half gets less. Recurse into each half until every piece is a single asset.
-Weights are positive and sum to 1 by construction.
+In exact arithmetic with finite non-negative cluster variances, weights are non-negative
+and sum to 1. When both cluster variances are zero, the implementation splits the weight
+evenly. A zero-risk half can receive all its parent's allocation; individual weights need
+not be strictly positive. See [Numerical and input boundaries](#numerical-and-input-boundaries).
 
 ## What the hierarchy buys
 
@@ -180,7 +183,11 @@ ragged price matrix raises `ValueError` when a valid covariance was supplied.
 The shared conversion helper calls these errors `"prices matrix ..."` even when
 the malformed argument was returns or covariance. Rust callers already supply
 rectangular `DMatrix` values; core shape errors are `HrpError::DimensionMismatch`
-(mapped to `ValueError` in Python).
+(mapped to `ValueError` in Python). The core also checks the return matrix's column
+count when returns are supplied alongside a covariance matrix, even though it uses
+the covariance. By contrast, an otherwise rectangular price matrix is not shape-checked
+by the core when either returns or covariance is supplied. Prefer supplying only the
+input you intend to use.
 
 ```python
 from openquant import hrp
@@ -196,6 +203,26 @@ except ValueError as error:
 else:
     raise AssertionError("Python validates the supplied empty matrix before precedence")
 ```
+
+## Numerical and input boundaries
+
+When HRP estimates covariance, it requires at least two return observations. Prices
+must therefore have at least three observations **after** any positional resampling.
+Having enough rows does not guarantee usable variance: an exactly constant return column
+has zero sample variance and is rejected.
+
+A caller-supplied covariance should be finite, symmetric and positive semidefinite,
+with strictly positive diagonal entries. HRP avoids inversion and can work with a
+singular covariance, but it does not certify these matrix properties. The core checks
+for non-positive diagonal entries and floors negative computed cluster variances to
+zero; it is not a general covariance validator. Non-finite input can produce non-finite
+weights without an allocation error. At extreme variance ratios, floating-point
+subtraction can also round a small positive allocation to zero. For example, with
+two assets and `covariance_matrix=[[1.0, 0.0], [0.0, 2**-60]]`, the exact weight of the
+first asset is about `8.7e-19`; the ordinary bisection arithmetic rounds it to zero.
+Check that every returned weight is finite and non-negative and that their sum is
+close to one before using them as a portfolio; separately impose any minimum weight or
+risk requirements.
 
 ## Which distance is clustered
 
@@ -241,18 +268,31 @@ steadier from one window to the next. Pass
   a supplied `covariance_matrix` is used unchanged even when the flag is true. For a different
   shrinkage estimate, compute and shrink the covariance yourself before passing it in.
 - **Returns are simple returns** and the covariance is the sample covariance, unannualised.
-  HRP weights do not depend on the scale, so annualisation is immaterial here.
-- **`resample_by` keeps every 5th (`"W"`) or 21st (`"M"`) row.** It is positional, not
-  calendar-aware. Before [#93](https://github.com/Open-Quant/openquant/issues/93) was fixed
+  In exact arithmetic, positive common covariance scaling leaves the allocation
+  unchanged; extreme floating-point magnitudes or ratios can still affect the result.
+- **`resample_by` keeps the last row of every complete 5-row (`"W"`) or 21-row (`"M"`) block.**
+  It is positional, not calendar-aware, and only applies when deriving returns from prices.
+  With zero-based indices, 12 weekly price rows retain rows 4 and 9, discarding the final
+  two; only one return remains, which is insufficient for sample covariance. A history
+  shorter than one complete block is instead returned unchanged. When at least one block
+  exists, three complete blocks (15 weekly or 63 monthly rows) are needed to estimate
+  covariance. Case-insensitive `week`/`weekly` and `month`/`monthly` are accepted; other
+  values, including `None`, leave the rows unchanged. Before [#93](https://github.com/Open-Quant/openquant/issues/93) was fixed
   this path scrambled the matrix; weights from older versions with resampling are wrong.
-- **`plot_clusters` does not return a dendrogram.** `ivl` and `leaves` are the real leaf
-  order; `icoord` and `dcoord` are placeholders with every link drawn at height 1. To draw
-  the tree, use `clusters` with the seriated distances.
+- **`plot_clusters` is not a metric dendrogram.** In Rust, `ivl` and `leaves` are the real
+  leaf order; `icoord`, `dcoord` and `color_list` are placeholders with every link drawn
+  at height 1. The merge list `clusters` uses original asset indices, whereas
+  `seriated_distances` stores the pairwise correlation distances $d$ in leaf order,
+  even when clustering on $\tilde d$. To reconstruct merge heights, map the distance
+  matrix back to original asset order, transform it to $\tilde d$ for the default
+  distance (leave it as $d$ for `Correlation`), then replay the merges using the minimum
+  selected distance between members of the merging clusters. `plot_clusters` requires
+  at least two assets and a label for every original asset index.
 - **Single linkage chains.** One asset moderately close to two groups can glue them together
   early, and the rest of the tree inherits it. Look at `seriated_correlations` before
   trusting the weights; a blocky diagonal means the ordering worked.
-- **Long-only, fully invested, no constraints.** There is no way to bound a weight or target
-  a volatility. For that see
+- **Long-only and fully invested are the allocation's intended properties, not input validation.**
+  There is no way to bound a weight or target a volatility within HRP. For that see
   [`portfolio-optimization`](/modules/portfolio-optimization/).
 
 ## Related modules
