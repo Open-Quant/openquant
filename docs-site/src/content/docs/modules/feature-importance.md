@@ -2,7 +2,7 @@
 title: "feature_importance"
 description: "MDI, MDA and SFI feature importance, and a PCA cross-check, for models validated on purged folds."
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2026-12-31'
 audience:
   - quant-dev
   - platform-engineering
@@ -58,9 +58,13 @@ own linear model.
 credits that reduction to the splitting feature and averages over trees. This crate has no
 tree learner, so `mean_decrease_impurity(per_tree_importances, names)` is the *aggregation
 step* of Snippet 8.2: pass one row of importances per tree, from whatever forest you
-trained, and it returns the mean and its standard error per feature, scaled so the means sum
-to 1. Following the snippet, **a zero is treated as missing, not as zero** — see the pitfall
-below.
+trained, and it returns the mean and its standard error per feature. Both are divided by
+the sum of the feature means when that sum is positive. For ordinary non-negative
+importances with a finite positive sum, the means sum to 1. Following the snippet,
+**a zero is treated as missing, not as zero** — see the pitfall below. If every tree contributes only zeros, every returned mean
+and standard error is zero, not a normalized distribution. Nonfinite entries are also
+excluded from the per-feature aggregation; validate that the supplied importances are finite
+and non-negative before interpreting the result.
 
 **Mean decrease accuracy** (§8.3.2). Fit on each training fold, score the test fold, then
 shuffle one feature's column in the test fold and score again. With $s_k$ the score of fold
@@ -159,7 +163,7 @@ noise   MDA -0.006 ± 0.002   SFI -0.696 ± 0.001
 The `±` is `ImportanceStats::std`, which despite the name is the standard error of the mean
 across folds (across trees for MDI). MDA uses sample deviation (ddof 1), SFI population
 deviation (ddof 0), each divided by the square root of the fold count. MDI computes sample
-deviation over nonzero entries but divides by the square root of the **total** tree count.
+deviation over finite nonzero entries but divides by the square root of the **total** tree count.
 These are descriptive summaries; overlapping training sets mean folds are not independent
 replicates, so the displayed standard errors are not automatically confidence intervals.
 
@@ -201,6 +205,21 @@ Spearman uses average ranks and Kendall is tau-b, as scipy's are. The weighted K
 `pca_rank` gives tied loadings their average rank. Where scipy would return NaN because an
 input is constant, the rank coefficients here return 0.
 
+The PCA functions standardise using the supplied rows' population means and deviations,
+then diagonalise the standardised Gram matrix $Z^\top Z$. A constant column becomes zero.
+For positive total variance, the smallest leading set reaching `variance_thresh` is kept;
+when all columns are constant, one zero-variance component is still returned. A zero
+correlation in this case is not evidence of disagreement between meaningful rankings.
+Use a threshold in $(0, 1]$ and inspect the input variance and retained components.
+The returned projection is not a fitted transformer: it contains neither the training
+means and deviations nor a reusable transform object. For predictive evaluation, fit
+standardisation and PCA on each training fold and apply that same frozen basis to the
+corresponding test fold using a separate fitted transformer. Calling this function on the
+whole data before CV sees the test distribution; calling it independently on train and
+test can produce different bases, signs and component counts. Equal eigenvalues can also
+make individual eigenvectors non-unique. Do not interpret agreement with a PCA ranking as
+a guarantee of out-of-sample predictive value.
+
 ## From Python
 
 `openquant.feature_importance` scores with the Rust functions above, but the model stays in
@@ -223,7 +242,14 @@ the probabilities back to the Rust MDA, SFI through `single_feature_importance_f
 Each result maps a feature name to `{"mean", "std"}`, `std` being the standard error, in the
 order of `feature_names`. Labels must be 0/1 and `scoring` is `"neg_log_loss"`, `"accuracy"`
 or `"f1"`. `sample_weight` weights both the fit (estimator-driven functions) and every
-test-fold score, as AFML's `cvScore` does. `mda_from_probabilities` no longer takes a useful
+test-fold score, as AFML's `cvScore` does. Fold summaries then average fold values equally,
+not by fold size or total fold weight. For example, two accuracy folds scoring 1 and 0
+with total test weights 100 and 1 give SFI mean 0.5, not pooled accuracy 100/101.
+The weighted scorer returns 0 when all test weights in a fold are zero (including
+negative log loss, where 0 is the theoretical upper bound; perfect predictions with ordinary
+positive weights score slightly below zero after probability clipping). Check positive test-weight
+mass per fold and class support before comparing importances; a finite score alone does
+not establish meaningful evidence. `mda_from_probabilities` no longer takes a useful
 `seed`: the shuffled predictions are already yours, so passing one only emits a
 `DeprecationWarning`. In `mean_decrease_accuracy` the seed drives the shuffles.
 
