@@ -2,7 +2,7 @@
 title: "data_structures"
 description: "Time, tick, volume, dollar, run and imbalance bars built from a stream of trades."
 status: authored
-last_authored: '2026-12-05'
+last_authored: '2026-12-27'
 audience:
   - quant-dev
   - platform-engineering
@@ -166,6 +166,10 @@ a bar. That is a different sampling policy, not an equivalent optimization.
 [#279](https://github.com/Open-Quant/openquant/issues/279) tracks the choice of
 cross-bar direction policy. This example records the implemented reset behavior;
 it does not resolve that design question or establish parity with another library.
+
+Do not use the `MicrostructuralFeaturesGenerator` tick-sign sum as a receipt for
+this stopping rule. That generator retains price and sign between bars; see the
+[boundary comparison](/modules/microstructural-features/#tick-signs-at-bar-boundaries).
 
 ### Separate consecutive runs from net imbalance
 
