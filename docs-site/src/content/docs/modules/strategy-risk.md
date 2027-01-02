@@ -2,7 +2,7 @@
 title: "strategy_risk"
 description: "How precise and how frequent a strategy's bets must be to reach a target Sharpe ratio, and the probability that it falls short."
 status: authored
-last_authored: '2026-11-08'
+last_authored: '2027-01-01'
 audience:
   - quant-dev
   - platform-engineering
@@ -62,8 +62,11 @@ $$
 
 Each formula can be solved for any one of its variables. `sharpe_*` computes $\theta$;
 `implied_precision_*` the $p$ needed for a target $\theta$ at a given $n$;
-`implied_frequency_*` the $n$ needed at a given $p$. The asymmetric precision is the root of
-a quadratic, and the function returns the smallest root in $[0,1]$ that reaches the target.
+`implied_frequency_*` the $n$ needed at a given $p$. The asymmetric precision is found from
+a quadratic. The implementation selects the smallest interior root ($0 < p < 1$)
+among the computed candidates whose finite positive Sharpe matches the target within relative tolerance
+$10^{-6}$; if no such root is found, the solver returns an error. This is an
+equality solver, not a general test for whether a strategy already exceeds a target.
 
 ## The probability of failing
 
@@ -72,10 +75,15 @@ probability. From the record of bet outcomes, take $\pi_+$ and $\pi_-$ as the me
 mean loss and $n$ as bets per year, and solve for $p^*$, the precision below which the target
 Sharpe ratio is missed. Then bootstrap: draw
 `max(1, floor(n * investor_horizon_years))` outcomes with replacement, record the share of
-winners, and repeat. The share of bootstrap precisions at or
-below $p^*$ is the probability of failure.
+winners, and repeat. The reported empirical failure probability counts bootstrap
+precisions **at or below** $p^*$, including exact ties with the returned threshold.
+At horizon draw size $m$ and observed win fraction $\hat p$, the number of wins in
+one such draw follows a binomial distribution under the fitted model. For example,
+with $m=2$, $\hat p=1/2$ and a hypothetical threshold $p^*=1/2$, the population
+probability of precision at or below the threshold is $3/4$, not $1/4$ (strictly
+below). The finite bootstrap estimate need not equal that exact probability.
 `estimate_strategy_failure_probability` returns that figure
-(`empirical_failure_probability`), the same read from a Gaussian kernel density fitted to the
+(`empirical_failure_probability`), a smoothed CDF at the threshold from a Gaussian kernel density fitted to the
 bootstrap sample (`kde_failure_probability`), and the inputs it derived. These are estimates
 under the fitted independent-bet model, not calibrated probabilities for an arbitrary future
 strategy. The library does not apply a funding threshold or account for uncertainty in the
@@ -129,7 +137,13 @@ The last two lines show the distinction between an observed record and the fitte
 sampling variation. The record clears the threshold — 72.1% against 69.5% — while about one
 in ten bootstrap samples misses it under the fixed-payout, independent-bet assumptions.
 That is a conditional plug-in estimate, not proof of a one-in-ten real-world failure rate
-or a funding decision. The kernel-density result additionally depends on its bandwidth.
+or a funding decision. The Gaussian kernel-density estimate smooths the discrete sample
+without truncating kernels to $[0,1]$. Each observation exactly at the threshold contributes
+one half to that estimate, rather than the full count used by the empirical CDF. The default
+bandwidth is $1.06\,s\,\max(B,2)^{-1/5}$ (sample standard deviation $s$, $B$ bootstrap
+iterations), falling back to $10^{-3}$ if the candidate is nonfinite or no larger than
+$10^{-6}$. It therefore need not agree with the empirical estimate, even for identical
+bootstrap samples.
 
 ## From Rust
 
@@ -180,15 +194,37 @@ assert!(matches!(implied_frequency_symmetric(0.45, 2.0), Err(StrategyRiskError::
   is an outcome `> 0` and a loss one `<= 0`, so there $\pi_- \le 0 < \pi_+$ by construction
   (§15.4.1); $\pi_-$ is zero only when every loss is a scratch. The closed-form functions
   need only $\pi_+ > \pi_-$ and do not check signs: the Sharpe ratio of a binary bet is
-  defined for any two distinct payouts, and if both are positive it is simply positive at
-  every precision.
+  defined for any two distinct payouts at interior precisions. If both payouts are
+  positive, it is positive but need not increase with precision. For one bet per year,
+  payouts $+2$ and $+1$, and target Sharpe $3$, the two exact equality roots are
+  $p=0.2$ and $p=0.5$; at $p=0.3$ Sharpe is below $3$. The precision solver chooses
+  the smaller admissible root, which is **not** a minimum safe precision above which
+  every larger value succeeds. The failure estimator's nonpositive losing payout
+  avoids that both-positive ambiguity.
 - **A positive target is out of reach when the mean payoff is not positive.** The
   `implied_frequency_*` formulas come from squaring the Sharpe ratio, so they return the same
   $n$ for a mean payoff of $-\mu$ as for $+\mu$. When $(\pi_+-\pi_-)p+\pi_- < 0$ (or
   $p < 0.5$ with symmetric payouts) the Sharpe ratio is negative at every frequency, and the
-  functions return `NoValidRoot` instead of that $n$. Before
+  functions return `NoValidRoot` instead of that $n$ (except the near-zero symmetric
+  cutoff described below). Before
   [#168](https://github.com/Open-Quant/openquant/issues/168) they returned it: precision
   0.45 with a target of 2 gave 396 bets a year, the answer for precision 0.55.
+- **Inverse functions have stricter practical domains than their formulas.** The
+  forward Sharpe functions reject $p=0$ and $p=1$ (zero variance). The frequency
+  inversions require a finite positive result, and reject `abs(2*p-1) < 1e-12`
+  (symmetric, `InvalidInput`) or `abs(mean_payoff) < 1e-12` (asymmetric,
+  `NoValidRoot`) even on the positive-mean side. The asymmetric cutoff uses the
+  original payout units: multiplying payouts by a positive constant preserves the
+  theoretical Sharpe but can move an input across this numerical rejection boundary.
+  At extreme target/frequency ratios the symmetric precision inversion can round to
+  an endpoint (or to break-even at 0.5); check that a returned value works in the
+  intended forward calculation rather than assuming an exact round trip.
+- **Computational cost grows with the horizon.** The current estimator draws one
+  outcome at a time, not directly from a binomial generator. For ordinary representable
+  draw sizes it makes $B m$ random draws and stores $B$ precisions, then evaluates one
+  Gaussian CDF per sample. Positive finite configuration inputs alone do not bound
+  runtime or allocation; keep both the implied draw size and bootstrap iteration count
+  practical.
 - **The bootstrap resamples the past.** The failure probability is the chance of falling
   short *if precision stays what it was*. It does not price the risk that the edge decays,
   which is the larger one.
