@@ -95,3 +95,38 @@ fn test_frac_diff_ffd_on_a_single_value_with_zero_threshold() {
     let out = within_deadline(5, || frac_diff_ffd(&[4.0], 0.5, 0.0));
     assert_eq!(out, vec![4.0]);
 }
+
+#[test]
+fn test_tiny_nonzero_order_preserves_first_lag() {
+    // (2^-54 - 1) rounds to -1, so evaluating d-1+1 erases d.
+    // The first binomial weight is exactly -d for every finite order.
+    let d = 2.0_f64.powi(-54);
+    for order in [d, -d] {
+        assert_eq!(get_weights(order, 2), vec![-order, 1.0]);
+        assert_eq!(get_weights_ffd(order, d / 2.0, 2), vec![-order, 1.0]);
+    }
+    assert_eq!(get_weights(0.0, 2), vec![0.0, 1.0]);
+    assert_eq!(get_weights_ffd(0.0, d / 2.0, 2), vec![1.0]);
+}
+
+#[test]
+fn test_tiny_order_can_change_the_feature() {
+    // For two levels, the exact binomial expression is x1 - d*x0.
+    // Choose the scale so that the lag contribution is exactly one.
+    let d = 2.0_f64.powi(-54);
+    let levels = [2.0_f64.powi(54), 1.0];
+    assert_eq!(frac_diff(&levels, d, 1.0), vec![levels[0], 0.0]);
+    let ffd = frac_diff_ffd(&levels, d, d / 2.0);
+    assert!(ffd[0].is_nan());
+    assert_eq!(ffd[1], 0.0);
+    assert_eq!(frac_diff(&levels, -d, 1.0), vec![levels[0], 2.0]);
+}
+
+#[test]
+fn test_order_just_below_one_preserves_second_lag() {
+    let d = 1.0 - 2.0_f64.powi(-53);
+    // w2 = d*(d-1)/2, a nonzero negative coefficient.
+    let second = d * (d - 1.0) / 2.0;
+    assert_eq!(get_weights(d, 3), vec![second, -d, 1.0]);
+    assert_eq!(get_weights_ffd(d, second.abs(), 3), vec![second, -d, 1.0]);
+}

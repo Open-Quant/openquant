@@ -50,7 +50,9 @@ pub fn get_weights(diff_amt: f64, size: usize) -> Vec<f64> {
     let mut weights = Vec::with_capacity(size);
     weights.push(1.0);
     for k in 1..size {
-        let w = -weights[k - 1] * (diff_amt - k as f64 + 1.0) / k as f64;
+        // Subtract the exact integer lag offset first: (d - k) + 1 can erase
+        // a small nonzero difference when d is close to k - 1.
+        let w = -weights[k - 1] * (diff_amt - (k - 1) as f64) / k as f64;
         weights.push(w);
     }
     weights.reverse();
@@ -90,7 +92,7 @@ pub fn get_weights_ffd(diff_amt: f64, thresh: f64, lim: usize) -> Vec<f64> {
     let mut weights = vec![1.0];
     while weights.len() < lim {
         let k = weights.len();
-        let next = -weights[k - 1] * (diff_amt - k as f64 + 1.0) / k as f64;
+        let next = -weights[k - 1] * (diff_amt - (k - 1) as f64) / k as f64;
         if next.abs() < thresh {
             break;
         }
