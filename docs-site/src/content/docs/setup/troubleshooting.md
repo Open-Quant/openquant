@@ -2,7 +2,7 @@
 title: Troubleshooting
 description: Symptom, cause and fix for the failures you actually hit building OpenQuant.
 status: authored
-last_authored: '2026-12-14'
+last_authored: '2026-12-26'
 audience:
   - quant-dev
   - platform-engineering
@@ -216,7 +216,7 @@ takes each column through `pyo3-polars` 0.28, which calls the polars
 `pyproject.toml` requires `polars>=1.28.1`, so this only happens when polars
 was installed or pinned outside it.
 
-**Fix** — upgrade polars in the environment the extension runs in:
+**Fix** — for this missing-method failure, upgrade polars in the environment the extension runs in. The command below selects the known-compatible 1.x fallback; it is a diagnostic pin, not the project's full supported version range:
 
 ```bash
 uv pip install --python .venv/bin/python 'polars>=1.28.1,<2'

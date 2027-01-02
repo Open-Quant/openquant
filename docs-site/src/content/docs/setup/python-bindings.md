@@ -2,7 +2,7 @@
 title: Python Bindings Setup
 description: Build the PyO3 extension, install it into a virtual environment, and prove it imports.
 status: authored
-last_authored: '2026-12-18'
+last_authored: '2026-12-26'
 audience:
   - quant-dev
   - platform-engineering
@@ -303,7 +303,7 @@ recompilation, but a running interpreter may retain previously imported modules.
 Restart it to test those edits. Editing Rust source requires rebuilding the
 extension and restarting any process that loaded the old binary.
 
-Runtime dependencies are `numpy>=1.26,<3`, `polars>=1.28.1,<2` and `pyarrow>=15,<26`
+Runtime dependencies are `numpy>=1.26,<3`, `polars>=1.28.1,<3` and `pyarrow>=15,<27`
 (`pyproject.toml`); `uv` installs them for you.
 
 ## Next

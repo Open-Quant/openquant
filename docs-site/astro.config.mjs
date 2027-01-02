@@ -12,6 +12,8 @@ export default defineConfig({
   site: 'https://open-quant.github.io',
   base: '/openquant',
   output: 'static',
+  // Preserve Starlight's pre-0.43 selector specificity across the dependency bump.
+  scopedStyleStrategy: 'where',
   markdown: {
     // Astro 7 defaults to the Sätteri Markdown processor, which does not run remark/rehype
     // plugins. These pages rely on remark-math/rehype-katex and the two local remark plugins,

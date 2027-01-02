@@ -14,7 +14,7 @@ readme = "../../README.md"
 
 [dependencies]
 chrono = "0.4"
-itertools = "0.15"
+itertools = "0.16"
 rand = "0.10"
 statrs = "0.19"
 rand_distr = "0.6"
@@ -27,7 +27,7 @@ thiserror = "2"
 csv = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-itertools = "0.15"
+itertools = "0.16"
 criterion = "0.8"
 
 [[bench]]
