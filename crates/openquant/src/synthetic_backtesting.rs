@@ -461,8 +461,35 @@ pub fn evaluate_rule_on_paths(
         holding_steps.push(hold as f64);
     }
 
-    let mean_return = stats::mean(&terminal_returns).unwrap_or(0.0);
-    let std_return = std_dev(&terminal_returns);
+    let mut mean_return = stats::mean(&terminal_returns).unwrap_or(0.0);
+    let mut std_return = std_dev(&terminal_returns);
+    if (std_return == 0.0 || !std_return.is_finite())
+        && terminal_returns.iter().all(|r| r.is_finite())
+        && terminal_returns.iter().any(|r| *r != terminal_returns[0])
+    {
+        // Recover representable sample deviation when squaring the original PnL deviations
+        // underflows to zero or overflows. A power-of-two scale (at least MIN_POSITIVE)
+        // preserves the spacing of nearby normal values. Shift the scaled values before
+        // centering to avoid rounding their mean to an endpoint of an adjacent pair.
+        // Leave shared stats and the ordinary finite nonzero-deviation path unchanged.
+        let max_abs = terminal_returns.iter().map(|r| r.abs()).fold(0.0_f64, f64::max);
+        let scale =
+            f64::from_bits(max_abs.to_bits() & 0x7ff0_0000_0000_0000).max(f64::MIN_POSITIVE);
+        let mut scaled: Vec<f64> = terminal_returns.iter().map(|r| r / scale).collect();
+        let recovered_mean = if mean_return.is_finite() {
+            mean_return
+        } else {
+            stats::mean(&scaled).unwrap_or(0.0) * scale
+        };
+        let anchor = scaled[0];
+        scaled.iter_mut().for_each(|r| *r -= anchor);
+        let recovered_std = std_dev(&scaled) * scale;
+        // If the deviation still cannot be represented, retain the original result.
+        if recovered_mean.is_finite() && recovered_std.is_finite() && recovered_std > 0.0 {
+            mean_return = recovered_mean;
+            std_return = recovered_std;
+        }
+    }
     let sharpe =
         if std_return > 0.0 { mean_return / std_return * annualization_factor.sqrt() } else { 0.0 };
     let wins = terminal_returns.iter().filter(|r| **r > 0.0).count() as f64;
