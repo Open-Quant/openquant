@@ -2,7 +2,7 @@
 title: "sample_weights"
 description: "Training weights for overlapping labels: return attribution and time decay."
 status: authored
-last_authored: '2026-11-08'
+last_authored: '2026-12-28'
 audience:
   - quant-dev
   - platform-engineering
@@ -118,7 +118,8 @@ Markets adapt, so an old example should count for less than a recent one (§4.7)
 A stretch of heavily overlapping labels advances the clock slowly, so redundant observations
 do not age each other out.
 
-The newest label always has weight 1. The parameter $c$ (`decay`) sets the other end:
+When total uniqueness $X$ is positive, the newest label is anchored at weight 1.
+The parameter $c$ (`decay`) sets the other end:
 
 | `decay` | Weight of the oldest label |
 | --- | --- |
@@ -133,6 +134,12 @@ more than new ones, and $-1$ divides by zero.
 
 With $X$ the final cumulative uniqueness, the weight is $\max(0,\,a+b\,x_i)$ where
 $b=(1-c)/X$ for $c\ge 0$ and $b=1/\bigl((c+1)X\bigr)$ for $c<0$, and $a=1-bX$.
+An event with no close bar in its interval contributes zero uniqueness but still occupies a
+position on this axis: its decay weight need not be zero. If *all* nonempty input events
+cover no bars (including when `close` is empty), $X=0$ and the current implementation
+returns NaN decay weights rather than a uniform fallback — even with `decay=1.0`.
+Return attribution instead gives zero weights for these empty spans. Empty event input
+returns an empty result with a valid decay.
 
 <figure>
 <img class="dark:sl-hidden" src="/figures/ch4-time-decay-light.svg" alt="Four time-decay weight curves over twenty non-overlapping labels from oldest to newest. All end at weight 1. With c = 1 the line is flat at 1; with c = 0.5 it rises from about 0.5; with c = 0 it rises from near 0; with c = -0.5 it is 0 for the oldest half and then rises linearly." />
@@ -140,10 +147,11 @@ $b=(1-c)/X$ for $c\ge 0$ and $b=1/\bigl((c+1)X\bigr)$ for $c<0$, and $a=1-bX$.
 <figcaption>Twenty labels that never overlap, so the axis is simply label order. With overlap the curves keep their shape but the labels bunch along them.</figcaption>
 </figure>
 
-The oldest label's weight *approaches* $c$ rather than equalling it, because the line is
-anchored at $x=0$ and the oldest label already sits at $x_1=\bar u_1>0$. In the example above
-`decay=0.5` gives A a weight of 0.600, not 0.500. With thousands of labels the difference
-vanishes.
+For $0\le c\le 1$ and $X>0$, the oldest label's weight is $c+(1-c)\bar u_1/X$.
+It equals $c$ when the oldest label covers no bar (or there is no decay), and otherwise
+approaches $c$ as its share of total uniqueness $\bar u_1/X$ shrinks. In the example above
+`decay=0.5` gives A a weight of 0.600, not 0.500. A larger label count alone does not ensure
+that the difference vanishes. For negative $c$, use the clipped formula above.
 
 The time-decay weights are **not** rescaled, and they do not include return attribution. To
 use both, multiply them as the example does, and rescale the product if your learner is
@@ -197,7 +205,13 @@ Both return `(event start, weight)` pairs in the order the events were given.
   whole history leak the future's label density into the past.
 - **Endpoints need not be bar times.** A label selects bars whose timestamps lie in its
   closed interval `[start, end]`; neither endpoint needs an exact match. Supply the full
-  close series in ascending time order so adjacent prices define the intended returns. An `end` before its
+  close series with unique timestamps in ascending order so adjacent prices define the
+  intended returns. Duplicate close timestamps are not rejected, but return attribution's
+  legacy timestamp-count convention divides each return at a duplicated timestamp by
+  both the event count and the number of rows at that timestamp; time decay instead
+  averages uniqueness over individual bar rows. Do not treat duplicate timestamps as
+  interchangeable with unique bars. Verify each event covers at least one close bar and
+  check that fitting weights are finite before handing them to a learner. An `end` before its
   `start` is rejected with `SampleWeightsError::EndBeforeStart`, which names the first
   offending event (a `ValueError` from Python). From Python, timestamps are
   `"%Y-%m-%d %H:%M:%S"` strings with an optional fractional second.
