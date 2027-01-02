@@ -2,7 +2,7 @@
 title: "hrp"
 description: "Hierarchical Risk Parity: portfolio weights from a clustering of the correlation matrix, with no matrix inversion."
 status: authored
-last_authored: '2026-11-07'
+last_authored: '2027-01-02'
 audience:
   - quant-dev
   - platform-engineering
